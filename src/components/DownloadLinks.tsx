@@ -1,8 +1,25 @@
 'use client'
 
 import { useState } from 'react'
-import { Download, Subtitles, Copy, Check, Play, X, MonitorPlay } from 'lucide-react'
-import { pickPlayable, isHevcQuality, isBrowserPlayable, buildSeries } from '@/lib/playable'
+import {
+  Download,
+  Subtitles,
+  Copy,
+  Check,
+  Play,
+  X,
+  MonitorPlay,
+  Layers,
+  Sparkles,
+  Globe
+} from 'lucide-react'
+import {
+  pickPlayable,
+  isHevcQuality,
+  isBrowserPlayable,
+  buildSeries,
+  type PlayCandidate
+} from '@/lib/playable'
 import SeriesStream from '@/components/SeriesStream'
 
 export interface DownloadItem {
@@ -16,8 +33,63 @@ export interface SubtitleLink {
   url: string
 }
 
-/** یک چیپ «دانلود + کپی» — مشترک بین نمای فیلم و نمای فصل/نسخهٔ سریال */
-function DownloadChip({
+const faNum = (n: number) => String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[+d])
+
+/**
+ * لینک دانلود از مسیرِ خودِ برنامه می‌رود (`/api/play?…&download=1`).
+ *
+ * لینکِ مستقیمِ سایت مبدأ را مرورگر باید خودش بگیرد؛ مرورگر معمولاً پشتِ
+ * فیلترشکنِ سیستم (Psiphon و…) است و همان دامنه را رد می‌کند → دانلود با
+ * خطای «۰ بایت» شکست می‌خورد. سرور (Node) از پروکسی سیستم استفاده نمی‌کند،
+ * پس فایل را می‌گیرد و با هدر `attachment` به مرورگر تحویل می‌دهد.
+ */
+function proxiedDownload(url: string): string {
+  return /^https?:\/\//i.test(url) ? `/api/play?url=${encodeURIComponent(url)}&download=1` : url
+}
+
+/** رنگ‌بندی هر گروه بر اساس نوع نسخه (دوبله / زیرنویس / زبان اصلی / سایر) */
+function groupTone(group: string) {
+  if (/زیرنویس/.test(group)) {
+    return {
+      text: 'text-sky-300',
+      dot: 'bg-sky-400',
+      ring: 'border-sky-400/25',
+      glow: 'from-sky-500/20 via-sky-500/10 to-transparent',
+      badge: 'bg-sky-500/15 border-sky-400/25 text-sky-200'
+    }
+  }
+  if (/دوبله/.test(group)) {
+    return {
+      text: 'text-violet-300',
+      dot: 'bg-violet-400',
+      ring: 'border-violet-400/25',
+      glow: 'from-violet-500/20 via-violet-500/10 to-transparent',
+      badge: 'bg-violet-500/15 border-violet-400/25 text-violet-200'
+    }
+  }
+  if (/زبان اصلی|original|english/i.test(group)) {
+    return {
+      text: 'text-amber-300',
+      dot: 'bg-amber-400',
+      ring: 'border-amber-400/25',
+      glow: 'from-amber-500/20 via-amber-500/10 to-transparent',
+      badge: 'bg-amber-500/15 border-amber-400/25 text-amber-200'
+    }
+  }
+  return {
+    text: 'text-emerald-300',
+    dot: 'bg-emerald-400',
+    ring: 'border-emerald-400/25',
+    glow: 'from-emerald-500/20 via-emerald-500/10 to-transparent',
+    badge: 'bg-emerald-500/15 border-emerald-400/25 text-emerald-200'
+  }
+}
+
+/**
+ * کاشیِ «دانلود + کپی» — مشترک بین نمای فیلم و نمای فصل/نسخهٔ سریال.
+ * گرادیان سبز، آیکون برجسته و بازخوردِ hover (بالا آمدن + هالهٔ نور).
+ */
+function DownloadTile({
   quality,
   url,
   copied,
@@ -31,26 +103,42 @@ function DownloadChip({
   onDownloadStart?: (url: string, quality: string) => void
 }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 overflow-hidden">
+    <div
+      className="group/tile relative flex items-stretch overflow-hidden rounded-xl border border-emerald-400/25
+                 bg-gradient-to-br from-emerald-500/[0.18] via-emerald-500/[0.08] to-teal-500/[0.04]
+                 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300/60
+                 hover:shadow-[0_10px_28px_-10px_rgba(16,185,129,0.65)]"
+    >
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-l from-transparent via-white/[0.03] to-transparent opacity-0 group-hover/tile:opacity-100 transition-opacity" />
       <a
-        href={url}
+        href={proxiedDownload(url)}
         target="_blank"
         rel="noopener noreferrer"
         onClick={() => onDownloadStart?.(url, quality)}
-        className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-emerald-300 hover:bg-emerald-500/25 transition-colors"
         title={`دانلود ${quality}`}
+        className="relative flex min-w-0 flex-1 items-center gap-2 px-2.5 py-2"
       >
-        <Download className="w-3.5 h-3.5" />
-        {quality}
+        <span
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg
+                     bg-gradient-to-br from-emerald-400 to-teal-500 text-white shadow-md shadow-emerald-500/30
+                     transition-transform duration-200 group-hover/tile:scale-110"
+        >
+          <Download className="w-3.5 h-3.5" />
+        </span>
+        <span className="min-w-0">
+          <span className="block truncate text-[12px] font-semibold text-white">{quality}</span>
+          <span className="block text-[10px] font-medium text-emerald-200/70">دانلود</span>
+        </span>
       </a>
       <button
         onClick={() => onCopy(url)}
-        title="کپی لینک"
-        className="px-2 py-1.5 text-emerald-300/70 hover:text-emerald-200 hover:bg-emerald-500/25 transition-colors border-r border-emerald-500/20"
+        title={copied ? 'کپی شد' : 'کپی لینک مستقیم'}
+        className="relative flex w-8 shrink-0 items-center justify-center border-r border-emerald-400/20
+                   text-emerald-300/70 transition-colors hover:bg-emerald-400/20 hover:text-emerald-100"
       >
-        {copied ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />}
+        {copied ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
       </button>
-    </span>
+    </div>
   )
 }
 
@@ -70,8 +158,11 @@ interface DownloadLinksProps {
 }
 
 /**
- * بلوک «لینک دانلود + زیرنویس + تریلر» — هم در پیش‌نمایشِ کشف و هم در
- * پنجرهٔ رسانهٔ کتابخانه استفاده می‌شود تا ظاهر و رفتار یکسان بماند.
+ * بلوک «پخش آنلاین + لینک دانلود + زیرنویس + تریلر» — هم در پیش‌نمایشِ کشف و
+ * هم در پنجرهٔ رسانهٔ کتابخانه استفاده می‌شود تا ظاهر و رفتار یکسان بماند.
+ *
+ * پخش آنلاین حالا انتخابِ کیفیت دارد: همهٔ نسخه‌های قابل‌پخش به‌صورت چیپ
+ * نمایش داده می‌شوند و کاربر قبل از شروع (و حتی وسطِ پخش) کیفیت را عوض می‌کند.
  */
 export default function DownloadLinks({
   downloads,
@@ -89,6 +180,8 @@ export default function DownloadLinks({
   const [streamBusy, setStreamBusy] = useState(false)
   const [subsOn, setSubsOn] = useState(false)
   const [playError, setPlayError] = useState('')
+  /** کیفیتی که کاربر انتخاب کرده است (قبل از شروع پخش) */
+  const [pickedUrl, setPickedUrl] = useState<string | null>(null)
 
   const copyLink = async (url: string) => {
     try {
@@ -131,8 +224,9 @@ export default function DownloadLinks({
   const playable = isSeries ? [] : pickPlayable(downloads)
   const browserList = playable.filter((p) => isBrowserPlayable(p))
   const best = playable.length > 0 ? playable[0] : null
-  const bestIsBrowser = best ? isBrowserPlayable(best) : false
-  const bestIsHevc = best ? isHevcQuality(`${best.quality} ${best.group}`) : false
+  const selected = playable.find((p) => p.url === pickedUrl) || best
+  const selectedIsBrowser = selected ? isBrowserPlayable(selected) : false
+  const selectedIsHevc = selected ? isHevcQuality(`${selected.quality} ${selected.group}`) : false
   const subPageUrl = subtitles?.find((s) =>
     /^https:\/\/(?:www\.)?(?:subzone\.ir|subf2m\.co)\/subtitles\/[^/]+\/?$/.test(s.url)
   )?.url
@@ -142,7 +236,14 @@ export default function DownloadLinks({
     setPlayError('')
     setSubsOn(false)
     setStreaming(null)
+    setPickedUrl(url)
     setPlayingUrl(url)
+  }
+
+  const startSelected = () => {
+    if (!selected) return
+    if (selectedIsBrowser) startPlay(selected.url)
+    else void startStream(selected)
   }
 
   const startStream = async (item: { group: string; quality: string; url: string }) => {
@@ -160,6 +261,7 @@ export default function DownloadLinks({
       if (!res.ok || !data.success) {
         setPlayError(typeof data.error === 'string' ? data.error : 'پخش در پلیر سیستم شروع نشد.')
       } else {
+        setPickedUrl(item.url)
         setStreaming(item)
       }
     } catch {
@@ -173,6 +275,52 @@ export default function DownloadLinks({
   if (!hasDownloads && subtitleLinks.length === 0 && !youtubeKey && !trailerMp4) return null
 
   const current = browserList.find((p) => p.url === playingUrl)
+
+  /**
+   * ردیف انتخاب کیفیت پخش — قبل از شروع پخش و در حین پخش (برای عوض کردن کیفیت)
+   * هر چیپ: کیفیت + نشانگرِ مسیر پخش (مرورگر / پلیر سیستم)
+   */
+  const renderQualityPicker = (activeUrl: string | null, onPick: (p: PlayCandidate) => void) => (
+    <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-[11px] font-medium text-gray-300">
+          <Layers className="h-3.5 w-3.5 text-violet-400" />
+          انتخاب کیفیت پخش
+        </span>
+        <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-gray-400">
+          {faNum(playable.length)} نسخه
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {playable.map((p) => {
+          const browser = isBrowserPlayable(p)
+          const active = p.url === activeUrl
+          return (
+            <button
+              key={p.url}
+              onClick={() => onPick(p)}
+              title={`${p.group} — ${p.quality}`}
+              className={`group/q flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] transition-all duration-200 ${
+                active
+                  ? 'border-violet-400/60 bg-violet-500/20 text-white shadow-[0_0_18px_-4px_rgba(139,92,246,0.75)]'
+                  : 'border-white/10 bg-white/[0.04] text-gray-300 hover:-translate-y-0.5 hover:border-violet-400/40 hover:bg-white/[0.09]'
+              }`}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${browser ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+              <span className="font-semibold">{p.quality || p.group}</span>
+              <span className={`text-[9px] ${active ? 'text-violet-200/90' : 'text-gray-500'}`}>
+                {browser ? 'مرورگر' : 'پلیر سیستم'}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <p className="mt-2 text-[10px] text-gray-500">
+        نسخه‌های دارای نقطهٔ سبز داخل خودِ برنامه پخش می‌شوند؛ نقطهٔ زرد یعنی با پلیر سیستم (PotPlayer/VLC)
+        استریم می‌شود.
+      </p>
+    </div>
+  )
 
   return (
     <div className={className}>
@@ -188,74 +336,66 @@ export default function DownloadLinks({
 
       {!isSeries && playable.length > 0 && (
         <div className="mt-6">
-          <h3 className="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2">
-            <Play className="w-4 h-4 text-violet-400" />
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-violet-500 to-pink-500 shadow-lg shadow-violet-500/25">
+              <Play className="h-3.5 w-3.5 text-white" />
+            </span>
             پخش آنلاین
-            <span className="text-gray-500 font-normal text-xs">({playable.length} نسخهٔ قابل‌پخش)</span>
+            <span className="text-xs font-normal text-gray-500">({faNum(playable.length)} نسخه)</span>
           </h3>
 
-          {!playingUrl && !streaming && best && (
+          {!playingUrl && !streaming && selected && (
             <>
+              {renderQualityPicker(selected.url, (p) => setPickedUrl(p.url))}
+
               <button
-                onClick={() => (bestIsBrowser ? startPlay(best.url) : startStream(best))}
+                onClick={startSelected}
                 disabled={streamBusy}
-                className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-l from-violet-600 to-pink-600 hover:from-violet-500 hover:to-pink-500 text-white text-sm font-medium transition-all disabled:opacity-60"
+                className="group/play mt-2 flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl
+                           bg-gradient-to-l from-violet-600 via-fuchsia-600 to-pink-600 px-4 py-3 text-sm font-semibold text-white
+                           shadow-[0_10px_30px_-12px_rgba(217,70,239,0.9)] transition-all
+                           hover:from-violet-500 hover:via-fuchsia-500 hover:to-pink-500 hover:shadow-[0_14px_36px_-12px_rgba(217,70,239,1)]
+                           disabled:opacity-60"
               >
-                <Play className="w-4 h-4" />
-                {streamBusy
-                  ? 'در حال باز کردن پلیر…'
-                  : bestIsBrowser
-                    ? `پخش داخل برنامه — ${best.group} · ${best.quality}`
-                    : `پخش با پلیر سیستم — ${best.group} · ${best.quality}`}
+                {streamBusy ? (
+                  'در حال باز کردن پلیر…'
+                ) : (
+                  <>
+                    {selectedIsBrowser ? <Play className="h-4 w-4" /> : <MonitorPlay className="h-4 w-4" />}
+                    <span>
+                      {selected.quality || selected.group}
+                      {' — '}
+                      {selectedIsBrowser ? 'پخش داخل برنامه' : 'پخش با پلیر سیستم'}
+                    </span>
+                    <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-normal text-white/90">
+                      {selected.group}
+                    </span>
+                  </>
+                )}
               </button>
 
-              <div className="flex flex-wrap gap-2 mt-2">
-                {!bestIsBrowser && browserList.length > 0 && (
-                  <button
-                    onClick={() => startPlay(browserList[0].url)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-gray-300 hover:bg-white/10 transition-colors"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    پخش داخل مرورگر ({browserList[0].quality})
-                  </button>
-                )}
-                {bestIsBrowser && (
-                  <button
-                    onClick={() => startStream(best)}
-                    disabled={streamBusy}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-gray-300 hover:bg-white/10 transition-colors disabled:opacity-60"
-                  >
-                    <MonitorPlay className="w-3.5 h-3.5" />
-                    پخش با پلیر سیستم
-                  </button>
-                )}
-              </div>
-
-              {!bestIsBrowser && (
-                <p className="text-[11px] text-gray-500 mt-2">
-                  {bestIsHevc
+              {!selectedIsBrowser && (
+                <p className="mt-2 text-[11px] leading-5 text-gray-500">
+                  {selectedIsHevc
                     ? 'این نسخه x265/10bit است و مرورگر تصویرش را نشان نمی‌دهد؛ با پلیر سیستم استریم می‌شود — بدون دانلود کامل، با جلو/عقب بردن و زیرنویسِ داخلِ فایل.'
                     : 'این نسخه در پلیر سیستم استریم می‌شود — بدون دانلود کامل، با جلو/عقب بردن و زیرنویسِ داخلِ فایل.'}
+                  {' '}اگر نسخهٔ mp4 هم موجود باشد با کلیک روی چیپِ آن، داخل برنامه پخش می‌شود.
                 </p>
               )}
-              {playable.length > 1 && !streamBusy && (
-                <p className="text-[11px] text-gray-500 mt-1">
-                  {bestIsBrowser
-                    ? 'بعد از شروع پخش می‌توانی نسخه و کیفیت را عوض کنی.'
-                    : 'بعد از باز شدن پلیر، از منوی نسخه می‌توانی فیلم دیگری را هم در پلیر باز کنی.'}
+              {playable.length > 1 && (
+                <p className="mt-1 text-[11px] text-gray-500">
+                  کیفیت را از ردیف بالا انتخاب کن؛ بعد از شروع پخش هم می‌توانی همان‌جا عوضش کنی.
                 </p>
               )}
-              {playError && (
-                <p className="text-[12px] text-red-400 mt-2">{playError}</p>
-              )}
+              {playError && <p className="mt-2 text-[12px] text-red-400">{playError}</p>}
             </>
           )}
 
           {streaming && !playingUrl && (
             <div>
-              <div className="flex items-center justify-between gap-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-4 py-3">
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3">
                 <span className="flex items-center gap-2 text-sm text-emerald-200">
-                  <MonitorPlay className="w-4 h-4 text-emerald-300 shrink-0" />
+                  <MonitorPlay className="h-4 w-4 shrink-0 text-emerald-300" />
                   در حال پخش در پلیر سیستم — {streaming.group} · {streaming.quality}
                 </span>
                 <button
@@ -263,98 +403,82 @@ export default function DownloadLinks({
                     setStreaming(null)
                     setPlayError('')
                   }}
-                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-gray-300 hover:bg-white/10 transition-colors shrink-0"
+                  className="flex shrink-0 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs text-gray-300 transition-colors hover:bg-white/10"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="h-3.5 w-3.5" />
                   بستن
                 </button>
               </div>
 
-              {playable.length > 1 && (
-                <select
-                  value={streaming.url}
-                  onChange={(e) => {
-                    const next = playable.find((p) => p.url === e.target.value)
-                    if (next) startStream(next)
-                  }}
-                  className="mt-2 w-full px-3 py-1.5 bg-white/5 border border-white/10 rounded-lg text-white text-xs focus:outline-none focus:border-violet-500"
-                >
-                  {playable.map((p) => (
-                    <option key={p.url} value={p.url}>
-                      {p.group} — {p.quality}
-                    </option>
-                  ))}
-                </select>
-              )}
+              <div className="mt-2">
+                {renderQualityPicker(streaming.url, (p) => {
+                  void startStream(p)
+                })}
+              </div>
 
-              <p className="text-[11px] text-gray-500 mt-2">
-                استریم است و فیلم دانلود نمی‌شود؛ در منوی پلیر می‌توانی زبان صدا و زیرنویس را انتخاب کنی.
+              <p className="mt-2 text-[11px] text-gray-500">
+                استریم است و فیلم دانلود نمی‌شود؛ با انتخاب کیفیتِ دیگر، همان نسخه در پلیر باز می‌شود. در منوی
+                پلیر می‌توانی زبان صدا و زیرنویس را انتخاب کنی.
               </p>
-              {playError && (
-                <p className="text-[12px] text-red-400 mt-2">{playError}</p>
-              )}
+              {playError && <p className="mt-2 text-[12px] text-red-400">{playError}</p>}
             </div>
           )}
 
           {playingUrl && (
             <div>
-              <video
-                key={playingUrl}
-                src={`/api/play?url=${encodeURIComponent(playingUrl)}`}
-                poster={posterSrc || undefined}
-                controls
-                autoPlay
-                playsInline
-                className="w-full max-h-96 rounded-xl bg-black"
-                onError={() => setPlayError('پخش آنلاین شروع نشد؛ احتمالاً نسخهٔ این فرمت در مرورگر پخش نمی‌شود.')}
-                onLoadedMetadata={(e) => {
-                  // نسخه‌های HEVC بدون برچسب: ویدیو «پخش» می‌شود ولی فریمی رندر نمی‌شود
-                  const el = e.currentTarget
-                  setTimeout(() => {
-                    if (el.isConnected && el.readyState >= 3 && !el.videoWidth) {
-                      setPlayError('این نسخه در مرورگر تصویر ندارد (احتمالاً x265)؛ از دکمهٔ «پلیر سیستم» زیر ویدیو استفاده کن.')
-                    }
-                  }, 3500)
-                }}
-              >
-                {subsOn && trackUrl && (
-                  <track key={trackUrl} default kind="subtitles" srcLang="fa" label="فارسی" src={trackUrl} />
-                )}
-              </video>
+              <div className="overflow-hidden rounded-2xl border border-white/10 bg-black shadow-[0_18px_50px_-20px_rgba(0,0,0,0.9)]">
+                <video
+                  key={playingUrl}
+                  src={`/api/play?url=${encodeURIComponent(playingUrl)}`}
+                  poster={posterSrc || undefined}
+                  controls
+                  autoPlay
+                  playsInline
+                  className="max-h-96 w-full bg-black"
+                  onError={() => setPlayError('پخش آنلاین شروع نشد؛ احتمالاً نسخهٔ این فرمت در مرورگر پخش نمی‌شود.')}
+                  onLoadedMetadata={(e) => {
+                    // نسخه‌های HEVC بدون برچسب: ویدیو «پخش» می‌شود ولی فریمی رندر نمی‌شود
+                    const el = e.currentTarget
+                    setTimeout(() => {
+                      if (el.isConnected && el.readyState >= 3 && !el.videoWidth) {
+                        setPlayError('این نسخه در مرورگر تصویر ندارد (احتمالاً x265)؛ از دکمهٔ «پلیر سیستم» زیر ویدیو استفاده کن.')
+                      }
+                    }, 3500)
+                  }}
+                >
+                  {subsOn && trackUrl && (
+                    <track key={trackUrl} default kind="subtitles" srcLang="fa" label="فارسی" src={trackUrl} />
+                  )}
+                </video>
+              </div>
 
-              <div className="flex flex-wrap items-center gap-2 mt-2">
-                {browserList.length > 1 && (
-                  <select
-                    value={playingUrl}
-                    onChange={(e) => startPlay(e.target.value)}
-                    className="px-3 py-1.5 bg-white/5 border border-white/10 rounded-lg text-white text-xs focus:outline-none focus:border-violet-500"
-                  >
-                    {browserList.map((p) => (
-                      <option key={p.url} value={p.url}>
-                        {p.group} — {p.quality}
-                      </option>
-                    ))}
-                  </select>
-                )}
+              <div className="mt-2">
+                {renderQualityPicker(playingUrl, (p) => {
+                  if (isBrowserPlayable(p)) startPlay(p.url)
+                  else void startStream(p)
+                })}
+              </div>
+
+              <div className="mt-2 flex flex-wrap items-center gap-2">
                 {trackUrl && (
                   <button
                     onClick={() => setSubsOn((v) => !v)}
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border transition-colors ${
+                    className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition-colors ${
                       subsOn
-                        ? 'bg-sky-500/25 border-sky-400/40 text-sky-200'
-                        : 'bg-white/5 border-white/10 text-gray-300 hover:bg-white/10'
+                        ? 'border-sky-400/40 bg-sky-500/25 text-sky-200'
+                        : 'border-white/10 bg-white/5 text-gray-300 hover:bg-white/10'
                     }`}
                   >
-                    <Subtitles className="w-3.5 h-3.5" />
+                    <Subtitles className="h-3.5 w-3.5" />
                     زیرنویس فارسی: {subsOn ? 'روشن' : 'خاموش'}
                   </button>
                 )}
                 {current && (
                   <button
                     onClick={() => startStream(current)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-gray-300 hover:bg-white/10 transition-colors"
+                    className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-gray-300 transition-colors hover:bg-white/10"
                   >
-                    <MonitorPlay className="w-3.5 h-3.5" />
+                    <MonitorPlay className="h-3.5 w-3.5" />
                     پلیر سیستم
                   </button>
                 )}
@@ -364,38 +488,43 @@ export default function DownloadLinks({
                     setSubsOn(false)
                     setPlayError('')
                   }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-gray-300 hover:bg-white/10 transition-colors"
+                  className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-gray-300 transition-colors hover:bg-white/10"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="h-3.5 w-3.5" />
                   بستن پخش
                 </button>
               </div>
 
               {current?.group.includes('زیرنویس فارسی چسبیده') && (
-                <p className="text-[11px] text-emerald-300/80 mt-2">
+                <p className="mt-2 text-[11px] text-emerald-300/80">
                   زیرنویس فارسیِ این نسخه روی تصویر چسبیده است؛ نیازی به دکمهٔ زیرنویس نیست.
                 </p>
               )}
               {!current?.group.includes('زیرنویس فارسی چسبیده') && !subsOn && (
-                <p className="text-[11px] text-gray-500 mt-2">
+                <p className="mt-2 text-[11px] text-gray-500">
                   زیرنویس فارسیِ جداگانه (در صورت موجود بودن) با دکمهٔ بالا فعال می‌شود.
                 </p>
               )}
-              {playError && (
-                <p className="text-[12px] text-red-400 mt-2">{playError}</p>
-              )}
+              {playError && <p className="mt-2 text-[12px] text-red-400">{playError}</p>}
             </div>
           )}
         </div>
       )}
 
       {hasDownloads && (
-        <div className="mt-6">
-          <h3 className="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2">
-            <Download className="w-4 h-4 text-emerald-400" />
-            لینک دانلود
-            <span className="text-gray-500 font-normal text-xs">({(downloads || []).length} لینک)</span>
-          </h3>
+        <div className="mt-7">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-emerald-400 to-teal-500 shadow-lg shadow-emerald-500/30">
+                <Download className="h-3.5 w-3.5 text-white" />
+              </span>
+              لینک دانلود
+            </h3>
+            <span className="flex items-center gap-1.5 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1 text-[10px] font-medium text-emerald-200">
+              <Sparkles className="h-3 w-3" />
+              {(downloads || []).length.toLocaleString('fa-IR')} لینک
+            </span>
+          </div>
 
           {/* برای سریال‌ها صدها لینک وجود دارد (۳۰۰+ لینک = ۳۰۰ دکمه در DOM).
               اینجا به‌جای رندر همه، فصل‌ها و نسخه‌ها جمع‌شده‌اند و فقط با باز
@@ -403,25 +532,29 @@ export default function DownloadLinks({
           {isSeries ? (
             <div className="space-y-2">
               {series.seasons.map((season) => (
-                <details key={season.key} className="rounded-xl bg-white/5 border border-white/10">
-                  <summary className="cursor-pointer select-none px-3 py-2 text-xs flex flex-wrap items-center gap-2">
-                    <span className="text-violet-300 font-medium">{season.label}</span>
-                    <span className="text-gray-500">
-                      {season.variants.length} نسخه · {season.episodeCount} قسمت
+                <details
+                  key={season.key}
+                  className="group/season overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] transition-colors open:border-violet-400/25 open:bg-white/[0.06]"
+                >
+                  <summary className="flex cursor-pointer select-none flex-wrap items-center gap-2 px-3 py-2.5 [&::-webkit-details-marker]:hidden">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-md bg-violet-500/20 text-violet-300">
+                      <Layers className="h-3.5 w-3.5" />
+                    </span>
+                    <span className="text-xs font-semibold text-violet-200">{season.label}</span>
+                    <span className="rounded-full bg-white/5 px-2 py-0.5 text-[10px] text-gray-400">
+                      {faNum(season.variants.length)} نسخه · {faNum(season.episodeCount)} قسمت
                     </span>
                   </summary>
-                  <div className="px-3 pb-3 space-y-2">
+                  <div className="space-y-2 px-3 pb-3">
                     {season.variants.map((v) => (
-                      <details key={v.key} className="rounded-lg bg-black/25 border border-white/5">
-                        <summary className="cursor-pointer select-none px-2.5 py-1.5 text-[11px] flex flex-wrap items-center gap-2">
-                          <span className="text-sky-300">
-                            {[v.version, v.quality].filter(Boolean).join(' · ')}
-                          </span>
-                          <span className="text-gray-500">({v.episodes.length} لینک)</span>
+                      <details key={v.key} className="rounded-lg border border-white/5 bg-black/25">
+                        <summary className="flex cursor-pointer select-none flex-wrap items-center gap-2 px-2.5 py-1.5 text-[11px] [&::-webkit-details-marker]:hidden">
+                          <span className="text-sky-300">{[v.version, v.quality].filter(Boolean).join(' · ')}</span>
+                          <span className="text-gray-500">({faNum(v.episodes.length)} لینک)</span>
                         </summary>
-                        <div className="flex flex-wrap gap-2 p-2">
+                        <div className="grid grid-cols-2 gap-2 p-2 sm:grid-cols-3">
                           {v.episodes.map((ep) => (
-                            <DownloadChip
+                            <DownloadTile
                               key={`${ep.episode}-${ep.url}`}
                               quality={ep.label}
                               url={ep.url}
@@ -438,36 +571,58 @@ export default function DownloadLinks({
               ))}
             </div>
           ) : (
-            <div className="space-y-3">
-              {groups.map((g) => (
-                <div key={g.group} className="rounded-xl bg-white/5 border border-white/10 p-3">
-                  <p className="text-xs text-violet-300 font-medium mb-2">{g.group}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {g.items.map((d) => (
-                      <DownloadChip
-                        key={`${d.quality}-${d.url}`}
-                        quality={d.quality}
-                        url={d.url}
-                        copied={copiedUrl === d.url}
-                        onCopy={copyLink}
-                        onDownloadStart={onDownloadStart}
-                      />
-                    ))}
+            <div className="space-y-2.5">
+              {groups.map((g) => {
+                const tone = groupTone(g.group)
+                return (
+                  <div
+                    key={g.group}
+                    className={`relative overflow-hidden rounded-2xl border ${tone.ring} bg-white/[0.03] p-3`}
+                  >
+                    <div
+                      className={`pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b ${tone.glow} opacity-60`}
+                    />
+                    <div className="relative mb-2.5 flex items-center justify-between gap-2">
+                      <span className={`flex min-w-0 items-center gap-1.5 text-xs font-semibold ${tone.text}`}>
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`} />
+                        <span className="truncate">{g.group}</span>
+                      </span>
+                      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] ${tone.badge}`}>
+                        {faNum(g.items.length)} کیفیت
+                      </span>
+                    </div>
+                    <div className="relative grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {g.items.map((d) => (
+                        <DownloadTile
+                          key={`${d.quality}-${d.url}`}
+                          quality={d.quality}
+                          url={d.url}
+                          copied={copiedUrl === d.url}
+                          onCopy={copyLink}
+                          onDownloadStart={onDownloadStart}
+                        />
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
-          <p className="text-[11px] text-gray-500 mt-2">
-            لینک‌ها مستقیم و از سایت مبدأ هستند؛ اگر دانلود شروع نشد فیلترشکن را خاموش کنید.
+
+          <p className="mt-2.5 flex items-start gap-1.5 text-[11px] leading-5 text-gray-500">
+            <Globe className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400/70" />
+            دانلود از مسیر خودِ برنامه انجام می‌شود؛ نیازی به خاموش کردن فیلترشکن نیست. دکمهٔ کنار هر لینک، آدرس
+            مستقیمِ سایت مبدأ را کپی می‌کند (برای استفاده در مدیران دانلود).
           </p>
         </div>
       )}
 
       {subtitleLinks.length > 0 && (
         <div className="mt-6">
-          <h3 className="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2">
-            <Subtitles className="w-4 h-4 text-sky-400" />
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-gray-300">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-sky-400 to-blue-500 shadow-lg shadow-sky-500/25">
+              <Subtitles className="h-3.5 w-3.5 text-white" />
+            </span>
             زیرنویس
           </h3>
           <div className="flex flex-wrap gap-2">
@@ -477,14 +632,14 @@ export default function DownloadLinks({
                 href={s.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-500/15 border border-sky-500/20 text-xs text-sky-200 hover:bg-sky-500/25 transition-colors"
+                className="flex items-center gap-1.5 rounded-lg border border-sky-500/20 bg-sky-500/15 px-3 py-2 text-xs text-sky-200 transition-colors hover:bg-sky-500/25"
               >
-                <Subtitles className="w-3.5 h-3.5" />
+                <Subtitles className="h-3.5 w-3.5" />
                 {s.label}
               </a>
             ))}
           </div>
-          <p className="text-[11px] text-gray-500 mt-2">
+          <p className="mt-2 text-[11px] text-gray-500">
             نسخه‌های «زیرنویس فارسی چسبیده» همان لینک‌های دانلود بالا هستند.
           </p>
         </div>
@@ -492,27 +647,29 @@ export default function DownloadLinks({
 
       {(youtubeKey || trailerMp4) && (
         <div className="mt-6">
-          <h3 className="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2">
-            <Play className="w-4 h-4 text-pink-400" />
+          <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-gray-300">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-pink-500 to-rose-500 shadow-lg shadow-pink-500/25">
+              <Play className="h-3.5 w-3.5 text-white" />
+            </span>
             تریلر
           </h3>
           {youtubeKey ? (
-            <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black">
+            <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black">
               <iframe
                 src={`https://www.youtube.com/embed/${youtubeKey}`}
                 title={`تریلر ${title || ''}`}
-                className="absolute inset-0 w-full h-full"
+                className="absolute inset-0 h-full w-full"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen
               />
             </div>
           ) : (
             <video
-              src={trailerMp4 as string}
+              src={`/api/play?url=${encodeURIComponent(trailerMp4 as string)}`}
               poster={posterSrc || undefined}
               controls
               preload="none"
-              className="w-full max-h-80 rounded-xl bg-black"
+              className="max-h-80 w-full rounded-xl bg-black"
             />
           )}
         </div>

@@ -7,7 +7,7 @@ import {
   Film,
   HardDrive,
   Scissors,
-  Quote,
+  Newspaper,
   Home,
   Settings,
   Sparkles
@@ -20,7 +20,7 @@ const navItems = [
   { href: '/library', label: 'کتابخانه من', icon: Film },
   { href: '/local-files', label: 'فایل‌های محلی', icon: HardDrive },
   { href: '/edits', label: 'گالری ویرایش', icon: Scissors },
-  { href: '/quotes', label: 'نقل‌قول‌ها', icon: Quote },
+  { href: '/news', label: 'اخبار', icon: Newspaper },
 ]
 
 /* آیکنِ تم را در سربرگ سایدبار نشان بده (با تمِ فعلیِ localStorage) */

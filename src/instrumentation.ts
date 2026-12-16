@@ -7,7 +7,15 @@
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return
   void import('./lib/f2m')
-    .then((mod) => mod.warmCaches())
+    .then(async (mod) => {
+      const health = await mod.getF2MHealth(true).catch(() => null)
+      if (health) {
+        console.log(
+          `[f2m] منبع کشف: ${health.source} — ${health.ok ? 'سالم' : 'در دسترس نیست'} (${health.latencyMs}ms)`
+        )
+      }
+      await mod.warmCaches()
+    })
     .catch(() => {
       /* اگر گرم‌کردن شکست خورد بی‌اهمیت است — درخواست‌ها حالت سرد را اجرا می‌کنند */
     })

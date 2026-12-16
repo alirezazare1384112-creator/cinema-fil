@@ -85,7 +85,7 @@ Or use the Settings page in the app to add it.
 3. **My Library** (`/library`) - Your personal media collection
 4. **Local Files** (`/local-files`) - Manage downloaded media files
 5. **Edits Gallery** (`/edits`) - Video edits and fan content
-6. **Quotes** (`/quotes`) - Memorable dialogue collector
+6. **News** (`/news`) - Cinema news feed, added by pasting a link
 7. **Settings** (`/settings`) - App configuration
 
 ## Database Models
@@ -93,14 +93,15 @@ Or use the Settings page in the app to add it.
 - **Media**: Movies and TV shows with user data
 - **LocalFile**: Downloaded media files with specs
 - **MediaEdit**: Video edits and fan content
-- **Quote**: Memorable dialogue and scenes
+- **EditFolder**: Folders that group edits
+- **News**: Cinema news items, saved from a link
 
 ## API Endpoints
 
 - `GET/POST/PUT/DELETE /api/media` - Manage media entries
 - `GET/POST/PUT/DELETE /api/local-files` - Manage local files
 - `GET/POST/PUT/DELETE /api/edits` - Manage edits
-- `GET/POST/PUT/DELETE /api/quotes` - Manage quotes
+- `GET/POST/PUT/DELETE /api/news` - Manage cinema news
 - `GET /api/tmdb?action=search&query=...` - Search TMDB
 - `GET /api/tmdb?action=trending` - Get trending content
 

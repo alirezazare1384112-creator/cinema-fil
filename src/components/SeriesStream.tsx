@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Play, MonitorPlay, X, Subtitles, SkipBack, SkipForward, Loader2 } from 'lucide-react'
+import { Play, MonitorPlay, X, Subtitles, SkipBack, SkipForward, Loader2, Layers } from 'lucide-react'
 import {
   bestVariant,
   isBrowserPlayable,
@@ -180,25 +180,46 @@ export default function SeriesStream({ seasons, title, posterSrc, trackUrl, clas
           </div>
         )}
 
-        {/* نسخه‌ها */}
-        <div className="flex flex-wrap gap-2 mb-3">
-          {season.variants.map((v) => (
-            <button
-              key={v.key}
-              onClick={() => {
-                setVariantKey(v.key)
-                stop()
-              }}
-              title={[v.version, v.quality].filter(Boolean).join(' — ')}
-              className={`px-3 py-1.5 rounded-lg text-xs border transition-colors ${
-                v.key === variant.key
-                  ? 'bg-sky-500/20 border-sky-400/45 text-sky-100'
-                  : 'bg-white/5 border-white/10 text-gray-300 hover:bg-white/10'
-              }`}
-            >
-              {variantLabel(v)}
-            </button>
-          ))}
+        {/* کیفیت / نسخه — انتخاب کیفیت پخش */}
+        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5 mb-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[11px] font-medium text-gray-300">
+              <Layers className="w-3.5 h-3.5 text-violet-400" />
+              انتخاب کیفیت پخش
+            </span>
+            <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-gray-400">
+              {faNum(season.variants.length)} نسخه
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {season.variants.map((v) => {
+              const browser = v.episodes.some((e) =>
+                isBrowserPlayable({ url: e.url, quality: v.quality, group: v.version })
+              )
+              const active = v.key === variant.key
+              return (
+                <button
+                  key={v.key}
+                  onClick={() => {
+                    setVariantKey(v.key)
+                    stop()
+                  }}
+                  title={[v.version, v.quality].filter(Boolean).join(' — ')}
+                  className={`group/v flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] transition-all duration-200 ${
+                    active
+                      ? 'border-sky-400/60 bg-sky-500/20 text-sky-50 shadow-[0_0_18px_-4px_rgba(56,189,248,0.7)]'
+                      : 'border-white/10 bg-white/[0.04] text-gray-300 hover:-translate-y-0.5 hover:border-sky-400/40 hover:bg-white/[0.09]'
+                  }`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${browser ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                  <span className="font-semibold">{variantLabel(v)}</span>
+                  <span className={`text-[9px] ${active ? 'text-sky-200/90' : 'text-gray-500'}`}>
+                    {browser ? 'مرورگر' : 'پلیر سیستم'}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
         </div>
 
         {/* پخش‌کننده */}

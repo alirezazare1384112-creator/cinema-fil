@@ -84,6 +84,19 @@ export interface Quote {
   media?: Media | null
 }
 
+/** یک خبر/مقالهٔ سینمایی — فقط با لینک اضافه می‌شود */
+export interface NewsItem {
+  id: string
+  title: string
+  url: string
+  source?: string | null
+  imageUrl?: string | null
+  summary?: string | null
+  category?: string | null
+  createdAt: Date | string
+  updatedAt: Date | string
+}
+
 export interface TMDBMovie {
   id: number
   title: string

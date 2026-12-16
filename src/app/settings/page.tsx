@@ -220,7 +220,7 @@ export default function SettingsPage() {
               <span className="font-medium text-white">مکان:</span> prisma/dev.db
             </p>
             <p className="text-sm text-gray-400 mt-2">
-              <span className="font-medium text-white">مدل‌ها:</span> Media, LocalFile, MediaEdit, Quote
+              <span className="font-medium text-white">مدل‌ها:</span> Media, LocalFile, MediaEdit, EditFolder, News
             </p>
           </div>
         </div>
@@ -255,7 +255,7 @@ export default function SettingsPage() {
             </li>
             <li className="flex items-start gap-2">
               <span className="text-violet-400 mt-1">•</span>
-              نقل‌قول‌های به یاد ماندنی از صحنه‌های مورد علاقه خود را ذخیره کنید
+              خبرها و مطالب سینمایی را با یک لینک در بخش اخبار ذخیره کنید
             </li>
           </ul>
         </div>

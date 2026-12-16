@@ -77,3 +77,6 @@ dev.db.bak-*
 _*.mjs
 pot*out.txt
 playout.txt
+
+# fast launcher build (npm run build:fast)
+/.next-prod/

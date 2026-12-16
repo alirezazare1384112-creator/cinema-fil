@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { X, Star, Clock, Eye, Play, Save, FileVideo, Quote, HardDrive, Upload, Link as LinkIcon, Loader2, Download } from 'lucide-react'
+import { X, Star, Clock, Eye, Play, Save, FileVideo, HardDrive, Upload, Link as LinkIcon, Loader2, Download } from 'lucide-react'
 import { getBackdropURL, getPosterURL, genreNames } from '@/lib/tmdb'
 import { uploadFile, saveImageUrl, isImageBright } from '@/lib/uploadFile'
 import DownloadLinks from '@/components/DownloadLinks'
@@ -42,7 +42,7 @@ export default function MediaModal({ media, isOpen, onClose, onUpdate }: MediaMo
   const [personalReview, setPersonalReview] = useState(media?.personalReview || '')
   const [notes, setNotes] = useState(media?.notes || '')
 
-  const [activeTab, setActiveTab] = useState<'details' | 'edits' | 'quotes' | 'files'>('details')
+  const [activeTab, setActiveTab] = useState<'details' | 'edits' | 'files'>('details')
   const [localFiles, setLocalFiles] = useState<{ id: string; filePath: string; fileName: string; folderPath: string | null; poster: string | null }[]>([])
   const [localLoading, setLocalLoading] = useState(false)
 
@@ -433,16 +433,6 @@ export default function MediaModal({ media, isOpen, onClose, onUpdate }: MediaMo
               ویرایش‌ها
             </button>
             <button
-              onClick={() => setActiveTab('quotes')}
-              className={`pb-3 px-1 font-medium transition-colors ${
-                activeTab === 'quotes'
-                  ? 'text-violet-400 border-b-2 border-violet-400'
-                  : 'text-gray-400 hover:text-white'
-              }`}
-            >
-              نقل‌قول‌ها
-            </button>
-            <button
               onClick={() => { setActiveTab('files'); fetchLocalFiles() }}
               className={`pb-3 px-1 font-medium transition-colors ${
                 activeTab === 'files'
@@ -703,14 +693,6 @@ export default function MediaModal({ media, isOpen, onClose, onUpdate }: MediaMo
                   })}
                 </div>
               )}
-            </div>
-          )}
-
-          {activeTab === 'quotes' && (
-            <div className="text-center py-12">
-              <Quote className="w-16 h-16 text-gray-600 mx-auto mb-4" />
-              <p className="text-gray-400">هنوز نقل‌قولی ذخیره نشده</p>
-              <p className="text-sm text-gray-500 mt-2">نقل‌قول‌های به یاد ماندنی از این رسانه را ذخیره کنید</p>
             </div>
           )}
 

@@ -9,9 +9,9 @@
 [![TMDB](https://img.shields.io/badge/Powered_by-TMDB-01B4E4?logo=themoviedatabase&logoColor=white)](https://www.themoviedb.org)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](# contributing-)
 
-> A **personal movie & TV hub** that runs **entirely on your own computer** — track what you watch, manage your downloaded files, collect fan edits and quotes, with 9 immersive character-based themes. Your data never leaves your machine.
+> A **personal movie & TV hub** that runs **entirely on your own computer** — track what you watch, manage your downloaded files, collect fan edits and cinema news, with 9 immersive character-based themes. Your data never leaves your machine.
 
-> برنامهٔ شخصیِ فیلم و سریال که **کاملاً روی کامپیوتر خودتان** اجرا می‌شود؛ ردیابیِ تماشا، مدیریتِ فایل‌های محلی، گالریِ ویرایش‌ها و نقل‌قول‌ها، با ۹ تمِ حرفه‌ای. داده‌هایتان هرگز به بیرون فرستاده نمی‌شود.
+> برنامهٔ شخصیِ فیلم و سریال که **کاملاً روی کامپیوتر خودتان** اجرا می‌شود؛ ردیابیِ تماشا، مدیریتِ فایل‌های محلی، گالریِ ویرایش‌ها و اخبارِ سینمایی، با ۹ تمِ حرفه‌ای. داده‌هایتان هرگز به بیرون فرستاده نمی‌شود.
 
 ---
 
@@ -22,7 +22,7 @@
 | 🔍 | **Discover & Library** | Search movies/shows via [TMDB](https://www.themoviedb.org/) or the Persian site film 2 media, track watch status, ratings & notes |
 | 📁 | **Local Files Hub** | Index downloaded videos with specs (resolution, size, codec) and play them with one click |
 | ✂️ | **Edits Gallery** | Fan edits & clips with tags; add them from local files **or Pinterest/Instagram/web links** — plays inline |
-| 💬 | **Quotes Collector** | Memorable dialogue with backdrop images |
+| 📰 | **News Section** | Paste a link — title, image & summary are read automatically from the page |
 | 🎭 | **9 Immersive Themes** | Spider-Man (web pattern + spidey-sense), Batman (Gotham skyline), Matrix (code rain + CRT scanlines), Joker, Breaking Bad, Harry Potter, Star Wars, Game of Thrones, Default — each with its own pattern, font, divider & micro-interaction |
 | ⭐ | **IMDb + Rotten Tomatoes + Metacritic** | Three real-time ratings per title via [OMDb API](https://www.omdbapi.com/), cached for 30 days |
 | 🔒 | **100% Local** | Database, uploads, `.env` all gitignored — a fresh clone always starts with empty data |
@@ -48,7 +48,7 @@ The installer:
 - ✅ Downloads the project from GitHub
 - ✅ Runs `npm install` (auto-retries on Iranian mirror if your internet is flaky)
 - ✅ Creates the local SQLite database
-- ✅ Creates **desktop + Start Menu shortcuts** with the Spider-Man themed icon
+- ✅ Creates **desktop + Start Menu shortcuts** with the app icon
 - ✅ Launches the app at `http://localhost:3000`
 
 Install location: `%LOCALAPPDATA%\CinephileVault\app\` (you can find it via the shortcut properties)
@@ -66,6 +66,24 @@ If you prefer to download the project source manually:
 `setup.bat` verifies each step (right folder, Node version, npm), installs dependencies, retries once against a mirror registry on network failures, creates the empty SQLite database, **creates a desktop shortcut with the app icon**, and opens the app at **http://localhost:3000**. Every step is appended to **`install.log`** — if anything fails, send that file.
 
 For subsequent runs, just double-click the **"Cinephile Vault"** desktop shortcut. Or run `start-cinephile.bat` directly (auto-restarts the server if it stops).
+
+### ⚡ Fast start (recommended for daily use)
+
+`next dev` compiles every page the first time you open it, so a cold start feels slow. One command produces a production build that the launcher can start **in about a second**:
+
+```bash
+npm run build:fast   # builds into .next-prod/ (does not touch .next/ or a running dev server)
+```
+
+After that, `start-cinephile.bat` (and the desktop shortcut) does the following on every launch:
+
+| Situation | What the launcher does | Time to the app |
+| --- | --- | --- |
+| App already open | just opens the browser tab, no second server | instant |
+| Fresh `.next-prod` build | `next start` + opens the browser as soon as the port answers | ~1–2 s |
+| Source files changed since the build | falls back to `next dev` (always correct, just slower) | few seconds |
+
+Re-run `npm run build:fast` after you change code to get the fast path back. The build is intentionally written to `.next-prod/` so it can run even while `npm run dev` is open in another window; `npm run build` (used by electron-builder) still writes to `.next/` as before.
 
 ### Option C — Run in Electron dev mode
 
@@ -167,7 +185,7 @@ cinephile-vault/
 
 | What stays on your machine | What goes to the internet |
 |---|---|
-| `dev.db` (SQLite — all your media, edits, quotes) | TMDB API calls for search & poster images |
+| `dev.db` (SQLite — all your media, edits, news) | TMDB API calls for search & poster images |
 | `uploads/` (uploaded posters, backdrops) | f2medx.top calls for Persian-site Discover & downloads |
 | `.env` (API keys, player path) | OMDb API calls for IMDb / RT / Metacritic ratings |
 | `localStorage` (theme choice, TMDB key if entered in Settings) | |
@@ -247,6 +265,21 @@ PRs welcome! Please run `npm run lint` and `npm run build` before submitting.
 > یعنی داخل پوشهٔ پروژه نیستی. در Explorer وارد پوشهٔ پروژه شو، در **نوار آدرس** تایپ کن `cmd` و Enter بزن؛
 > بعد بنویس `setup.bat` و Enter. با این روش مطمئنی پنجره دقیقاً داخل پوشهٔ درست باز شده.
 > هر خطایی دیدی، فایل `install.log` کنار setup را بفرست.
+
+### ⚡ سرعت باز شدن برنامه
+
+بار اول که برنامه باز می‌شود، Next.js باید صفحه‌ها را کامپایل کند و همین باعث می‌شود باز شدنش چند ثانیه طول بکشد. یک‌بار این دستور را در ترمینالِ پوشهٔ پروژه بزن:
+
+```bash
+npm run build:fast
+```
+
+از آن به بعد دابل‌کلیک روی شورتکاتِ «Cinephile Vault» در حدود **۱ تا ۲ ثانیه** برنامه را باز می‌کند:
+
+- اگر برنامه از قبل باز باشد، فقط همان تب مرورگر را می‌آورد (بدون بالا آوردن سرور دوم).
+- اگر کدها را عوض کرده باشی، خودش می‌فهمد و به حالت dev برمی‌گردد (همیشه درست، فقط کمی کندتر). بعد از تغییر کد دوباره `npm run build:fast` بزن.
+
+بیلدِ سریع داخل پوشهٔ `.next-prod` ساخته می‌شود، پس حتی وقتی `npm run dev` در پنجرهٔ دیگری باز است هم مشکلی ندارد.
 
 ### بعد از نصب: وصل کردن فایل‌های خودت
 

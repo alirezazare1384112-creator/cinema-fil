@@ -1,9 +1,55 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { fetchDetails, fetchGenres, fetchList, resolveDetailUrl, type F2MSort, type F2MType } from '@/lib/f2m'
+import {
+  fetchDetails,
+  fetchGenres,
+  fetchList,
+  getF2MHealth,
+  resolveDetailUrl,
+  type F2MSort,
+  type F2MType
+} from '@/lib/f2m'
 
 export const dynamic = 'force-dynamic'
 
 const SORTS: F2MSort[] = ['newest', 'modified', 'popular', 'imdb_rate', 'release']
+
+/** خطاهای منبع را به پیام فارسیِ قابل‌فهم + کدِ ماشینی تبدیل می‌کند */
+function classifyError(error: unknown): { code: string; message: string; retryable: boolean; status: number } {
+  const raw = error instanceof Error ? error.message : ''
+  if (/کد 40[13]|کد 429/.test(raw)) {
+    return {
+      code: 'blocked',
+      message: 'منبع کشف دسترسی این برنامه را محدود کرده (فیلتر/محدودیت نرخ درخواست).',
+      retryable: true,
+      status: 503
+    }
+  }
+  if (/timeout|پاسخ نداد/i.test(raw)) {
+    return {
+      code: 'timeout',
+      message: 'منبع کشف در زمان مقرر پاسخ نداد.',
+      retryable: true,
+      status: 504
+    }
+  }
+  if (/در دسترس نیست|برقرار نشد|قابل‌خواندن|ناموفق/i.test(raw)) {
+    return {
+      code: 'unreachable',
+      message: 'ارتباط با منبع کشف برقرار نشد (اینترنت، فیلترینگ یا قطعی موقت منبع).',
+      retryable: true,
+      status: 502
+    }
+  }
+  if (/آدرس|نامعتبر/.test(raw)) {
+    return { code: 'bad_request', message: raw || 'درخواست نامعتبر است', retryable: false, status: 400 }
+  }
+  return {
+    code: 'unknown',
+    message: raw || 'خطا در ارتباط با منبع کشف',
+    retryable: true,
+    status: 502
+  }
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -11,6 +57,11 @@ export async function GET(request: NextRequest) {
     const action = searchParams.get('action')
 
     switch (action) {
+      case 'health': {
+        const health = await getF2MHealth(searchParams.get('force') === '1')
+        return NextResponse.json(health)
+      }
+
       case 'list': {
         const type = (searchParams.get('type') as F2MType) || 'all'
         const genre = searchParams.get('genre') || undefined
@@ -31,7 +82,7 @@ export async function GET(request: NextRequest) {
       case 'details': {
         const url = searchParams.get('url')
         if (!url) {
-          return NextResponse.json({ error: 'آدرس مورد نیاز است' }, { status: 400 })
+          return NextResponse.json({ error: 'آدرس مورد نیاز است', code: 'bad_request', retryable: false }, { status: 400 })
         }
         const details = await fetchDetails(url)
         return NextResponse.json(details)
@@ -46,7 +97,10 @@ export async function GET(request: NextRequest) {
 
         const url = knownUrl || (await resolveDetailUrl(title, year, mediaType))
         if (!url) {
-          return NextResponse.json({ error: 'این عنوان در سایت فیلم پیدا نشد' }, { status: 404 })
+          return NextResponse.json(
+            { error: 'این عنوان در منبع کشف پیدا نشد', code: 'not_found', retryable: false },
+            { status: 404 }
+          )
         }
 
         const details = await fetchDetails(url)
@@ -54,13 +108,14 @@ export async function GET(request: NextRequest) {
       }
 
       default:
-        return NextResponse.json({ error: 'درخواست نامعتبر است' }, { status: 400 })
+        return NextResponse.json({ error: 'درخواست نامعتبر است', code: 'bad_request', retryable: false }, { status: 400 })
     }
   } catch (error) {
     console.error('F2M API error:', error)
+    const info = classifyError(error)
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : 'خطا در ارتباط با سایت فیلم' },
-      { status: 502 }
+      { error: info.message, code: info.code, retryable: info.retryable },
+      { status: info.status }
     )
   }
 }

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef, type ChangeEvent } from 'react'
-import { Scissors, Plus, Tag, Play, Trash2, Film, Upload, Loader2, Check, ArrowRight, Folder, FolderOpen, ImagePlus, Link as LinkIcon, X, ExternalLink, Pin, Camera, Clapperboard } from 'lucide-react'
+import { Scissors, Plus, Tag, Play, Trash2, Film, Upload, Loader2, Check, ArrowRight, Folder, FolderOpen, ImagePlus, Link as LinkIcon, X, ExternalLink, Pin, Camera, Clapperboard, Sparkles, ChevronDown } from 'lucide-react'
 import type { MediaEdit, EditFolder } from '@/types'
 import { useToast } from '@/components/Toast'
 import { extractPoster } from '@/lib/videoPoster'
@@ -28,6 +28,8 @@ interface InlinePlayer {
   embedUrl: string | null
   videoUrl: string | null
   originalUrl: string
+  /** صفحهٔ مبدأ از سرور در دسترس نبود (فیلتر شبکه / پست غیرعمومی) */
+  blocked?: boolean
 }
 
 /** آیکون و رنگ بج هر پلتفرم */
@@ -58,8 +60,12 @@ export default function EditsPage() {
   const [uploadProgress, setUploadProgress] = useState(0)
   const [videoFileName, setVideoFileName] = useState('')
   const videoInputRef = useRef<HTMLInputElement>(null)
+  /** نام پوشهٔ در حال ساخت (جدا از فرم ادیت — ادیت دیگر «عنوان» دستی نمی‌خواهد) */
+  const [folderName, setFolderName] = useState('')
+  /** گزینه‌های اختیاری فرم ادیت (توضیح، برچسب، صدا) */
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  /** فرم ادیت جدید — فقط لینک اجباری است؛ بقیه اختیاری */
   const [newEdit, setNewEdit] = useState({
-    title: '',
     description: '',
     videoUrl: '',
     thumbnailUrl: '',
@@ -68,10 +74,12 @@ export default function EditsPage() {
   })
   /** مودال پخش داخلی (پینترست/اینستاگرام/ویدیوی مستقیم) */
   const [player, setPlayer] = useState<InlinePlayer | null>(null)
+  /** فریمِ امبد لود شد؟ (برای نمایش راهنما وقتی شبکه/پلتفرم جواب نمی‌دهد) */
+  const [embedLoaded, setEmbedLoaded] = useState(false)
   /** تازه باز شدن مودال — کلیک دومِ دابل‌کلیک نباید بیرون مودال را ببندد */
   const playerIgnoreBackdropClick = useRef(false)
   /** پیش‌نمایش زندهٔ لینک در فرم افزودن */
-  const [linkPreview, setLinkPreview] = useState<{ platform: string; embedUrl: string | null; videoUrl: string | null; thumbnail?: string | null; watchUrl?: string | null; mediaType?: 'image' | 'video' | null } | null>(null)
+  const [linkPreview, setLinkPreview] = useState<{ platform: string; embedUrl: string | null; videoUrl: string | null; thumbnail?: string | null; watchUrl?: string | null; mediaType?: 'image' | 'video' | null; pageTitle?: string | null; pageDescription?: string | null } | null>(null)
   /** آخرین کاوری که خودکار از لینک پر شده — برای تمایز از کاور دستی کاربر */
   const autoThumbRef = useRef('')
   /** در حال محلی‌سازی کاورِ راه‌دور (جلوگیری از تلاش هم‌زمان روی یک ادیت) */
@@ -206,11 +214,28 @@ export default function EditsPage() {
     })
   }
 
+  /**
+   * عنوانِ خودکار برای ادیت: اگر لینک، عنوان صفحه (og:title) داشت همان،
+   * وگرنه نام پلتفرم + تاریخ شمسی. کاربر لازم نیست اسمی وارد کند.
+   */
+  const buildAutoTitle = (rawUrl: string) => {
+    const fromLink = (linkPreview?.pageTitle || '').trim()
+    if (fromLink) return fromLink.slice(0, 120)
+    const platform = linkPlatform(rawUrl)
+    const stamp = new Intl.DateTimeFormat('fa-IR', { day: 'numeric', month: 'long' }).format(new Date())
+    return `${platform || 'ادیت'} — ${stamp}`
+  }
+
   const handleAddEdit = async () => {
-    if (!currentFolder || !newEdit.title || !newEdit.videoUrl) return
+    if (!currentFolder) return
+
+    const rawUrl = newEdit.videoUrl.trim()
+    if (!rawUrl) {
+      toast('لینک ادیت را وارد کن', 'warning')
+      return
+    }
 
     // اعتبارسنجی لینک: اگر http(s) است باید URL معتبر باشد
-    const rawUrl = newEdit.videoUrl.trim()
     const isExternal = /^https?:\/\//i.test(rawUrl)
     if (isExternal) {
       try {
@@ -225,6 +250,9 @@ export default function EditsPage() {
       return
     }
 
+    // عنوان خودکار — دیگر از کاربر اسم پرسیده نمی‌شود
+    const autoTitle = buildAutoTitle(rawUrl)
+
     try {
       // افزودن بی‌درنگ: اول ردیف ساخته می‌شود و مودال می‌بندد؛
       // کاورِ راه‌دورِ لینکی بعداً در پس‌زمینه محلی می‌شود (دیگر منتظر دانلود تصویر نمی‌مانیم)
@@ -233,7 +261,7 @@ export default function EditsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           folderId: currentFolder.id,
-          title: newEdit.title,
+          title: autoTitle,
           description: newEdit.description || null,
           videoUrl: rawUrl,
           thumbnailUrl: newEdit.thumbnailUrl.trim() || null,
@@ -267,7 +295,7 @@ export default function EditsPage() {
   }
 
   const handleNewFolder = async () => {
-    const name = newEdit.title.trim()
+    const name = folderName.trim()
     if (!name) {
       toast('ابتدا عنوان پوشه را وارد کنید', 'warning')
       return
@@ -285,7 +313,8 @@ export default function EditsPage() {
       }
       await fetchFolders()
       autoThumbRef.current = ''
-      setNewEdit({ title: '', description: '', videoUrl: '', thumbnailUrl: '', tags: [], audioInfo: '' })
+      setNewEdit({ description: '', videoUrl: '', thumbnailUrl: '', tags: [], audioInfo: '' })
+      setFolderName('')
       setCurrentFolder({ ...folder, editCount: 0 })
       toast('پوشه ساخته شد', 'success')
     } catch (error) {
@@ -325,8 +354,9 @@ export default function EditsPage() {
 
   const resetNewEdit = () => {
     autoThumbRef.current = ''
-    setNewEdit({ title: '', description: '', videoUrl: '', thumbnailUrl: '', tags: [], audioInfo: '' })
+    setNewEdit({ description: '', videoUrl: '', thumbnailUrl: '', tags: [], audioInfo: '' })
     setVideoFileName('')
+    setShowAdvanced(false)
   }
 
   const toggleTag = (tag: string) => {
@@ -408,12 +438,14 @@ export default function EditsPage() {
       if (res.ok && (data.embedUrl || data.videoUrl)) {
         playerIgnoreBackdropClick.current = true
         window.setTimeout(() => { playerIgnoreBackdropClick.current = false }, 450)
+        setEmbedLoaded(false)
         setPlayer({
           title: edit.title,
           platform: data.platform,
           embedUrl: data.embedUrl ?? null,
           videoUrl: data.videoUrl ?? null,
-          originalUrl: url
+          originalUrl: url,
+          blocked: Boolean(data.blocked)
         })
         return
       }
@@ -612,22 +644,47 @@ export default function EditsPage() {
 
           {isAddingEdit && (
             <div className="glass-card p-6 mb-8 animate-fade-in">
-              <h3 className="text-lg font-medium text-white mb-4">
-                افزودن ویرایش جدید به «{currentFolder.name}»
-              </h3>
+              <div className="flex items-start justify-between gap-3 mb-4">
+                <div>
+                  <h3 className="text-lg font-medium text-white">افزودن ادیت به «{currentFolder.name}»</h3>
+                  <p className="text-xs text-gray-500 mt-1">
+                    فقط لینک را بچسبان؛ عنوان خودکار ثبت می‌شود و لازم نیست اسمی وارد کنی.
+                  </p>
+                </div>
+                <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-violet-400/25 bg-violet-500/10 px-2.5 py-1 text-[10px] text-violet-200 shrink-0">
+                  <Sparkles className="w-3 h-3" /> افزودن سریع با لینک
+                </span>
+              </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="col-span-2">
-                  <label className="block text-sm text-gray-400 mb-2">عنوان ویرایش *</label>
-                  <input
-                    type="text"
-                    value={newEdit.title}
-                    onChange={(e) => setNewEdit({ ...newEdit, title: e.target.value })}
-                    placeholder="مثلاً: پارت ۱، سینمایی، AMV..."
-                    className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-violet-500"
-                  />
+                  <label className="block text-sm text-gray-400 mb-2">لینک ادیت *</label>
+                  <div className="relative">
+                    <LinkIcon className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-violet-400/80" />
+                    <input
+                      type="text"
+                      autoFocus
+                      value={newEdit.videoUrl.startsWith('/api/uploads/') ? '' : newEdit.videoUrl}
+                      onChange={(e) => setNewEdit({ ...newEdit, videoUrl: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          void handleAddEdit()
+                        }
+                      }}
+                      placeholder="https://www.instagram.com/reel/… یا https://pin.it/… یا لینک مستقیم ویدیو"
+                      className="w-full bg-white/5 border border-violet-500/25 rounded-xl pr-10 pl-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20"
+                    />
+                  </div>
+                  {/^https?:\/\//i.test(newEdit.videoUrl.trim()) && (
+                    <p className="text-[11px] text-gray-500 mt-2 flex items-center gap-1.5 min-w-0">
+                      <Check className="w-3.5 h-3.5 shrink-0 text-emerald-400/80" />
+                      عنوان خودکار:
+                      <span className="text-gray-300 truncate">{buildAutoTitle(newEdit.videoUrl.trim())}</span>
+                    </p>
+                  )}
                 </div>
                 <div className="col-span-2">
-                  <label className="block text-sm text-gray-400 mb-2">انتخاب ویدیو از کامپیوتر</label>
+                  <label className="block text-sm text-gray-400 mb-2">یا آپلود ویدیو از کامپیوتر (اختیاری)</label>
                   <div className="flex flex-wrap items-center gap-3">
                     <button
                       type="button"
@@ -662,16 +719,6 @@ export default function EditsPage() {
                       </div>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500 mt-3 mb-1">
-                    یا افزودن از لینک — پینترست، اینستاگرام یا لینک مستقیم ویدیو
-                  </p>
-                  <input
-                    type="text"
-                    value={newEdit.videoUrl.startsWith('/api/uploads/') ? '' : newEdit.videoUrl}
-                    onChange={(e) => setNewEdit({ ...newEdit, videoUrl: e.target.value })}
-                    placeholder="https://www.instagram.com/reel/... یا https://pin.it/..."
-                    className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-2 text-white placeholder-gray-500 focus:outline-none focus:border-violet-500 mt-2"
-                  />
                   {previewLoading && (
                     <p className="text-xs text-gray-400 mt-2 flex items-center gap-1.5">
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-400" />
@@ -773,7 +820,7 @@ export default function EditsPage() {
                       </p>
                     </div>
                   )}
-                  {!newEdit.videoUrl.startsWith('/api/uploads/') && /^https?:\/\//i.test(newEdit.videoUrl.trim()) && (
+                  {showAdvanced && !newEdit.videoUrl.startsWith('/api/uploads/') && /^https?:\/\//i.test(newEdit.videoUrl.trim()) && (
                     <div className="flex items-center gap-2 mt-2">
                       <input
                         type="text"
@@ -792,6 +839,18 @@ export default function EditsPage() {
                     </div>
                   )}
                 </div>
+                <div className="col-span-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvanced((v) => !v)}
+                    className="flex items-center gap-1.5 text-xs text-gray-400 hover:text-white transition-colors"
+                  >
+                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAdvanced ? 'rotate-180' : ''}`} />
+                    گزینه‌های بیشتر (توضیح، برچسب، صدا، کاور)
+                  </button>
+                </div>
+                {showAdvanced && (
+                  <>
                 <div className="col-span-2">
                   <label className="block text-sm text-gray-400 mb-2">توضیحات</label>
                   <textarea
@@ -830,13 +889,16 @@ export default function EditsPage() {
                     ))}
                   </div>
                 </div>
+                  </>
+                )}
               </div>
-              <div className="flex gap-2 mt-4">
+              <div className="flex flex-wrap items-center gap-2 mt-5">
                 <button
                   onClick={handleAddEdit}
-                  className="px-4 py-2 bg-violet-500 rounded-lg text-white font-medium hover:bg-violet-600 transition-colors"
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-l from-violet-500 to-pink-500 text-white font-medium shadow-lg shadow-violet-500/20 hover:opacity-90 transition-opacity"
                 >
-                  افزودن ویرایش
+                  <Plus className="w-4 h-4" />
+                  افزودن ادیت
                 </button>
                 <button
                   onClick={() => { setIsAddingEdit(false); resetNewEdit(); }}
@@ -957,8 +1019,8 @@ export default function EditsPage() {
             <div className="flex gap-2">
               <input
                 type="text"
-                value={newEdit.title}
-                onChange={(e) => setNewEdit({ ...newEdit, title: e.target.value })}
+                value={folderName}
+                onChange={(e) => setFolderName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault()
@@ -1137,13 +1199,27 @@ export default function EditsPage() {
                   className="w-full max-h-[72vh] bg-black"
                 />
               ) : player.embedUrl ? (
-                <iframe
-                  src={player.embedUrl}
-                  title={player.title}
-                  className="w-full h-[72vh] max-h-[760px] border-0"
-                  allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                  allowFullScreen
-                />
+                <div className="relative">
+                  <iframe
+                    src={player.embedUrl}
+                    title={player.title}
+                    className="w-full h-[72vh] max-h-[760px] border-0"
+                    allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; fullscreen"
+                    // ریفرر پیش‌فرض (origin) فرستاده می‌شود؛ اینستاگرام برای
+                    // اعتبارسنجی امبد به همین تکیه می‌کند.
+                    onLoad={() => setEmbedLoaded(true)}
+                    allowFullScreen
+                  />
+                  {(!embedLoaded || player.blocked) && (
+                    <div className="absolute inset-x-0 bottom-0 p-3 pointer-events-none">
+                      <p className="rounded-lg bg-black/80 border border-amber-500/30 px-3 py-2 text-[12px] leading-6 text-amber-200">
+                        {player.blocked
+                          ? 'این محتوا از سرور در دسترس نیست. اگر VPN داری، روشن کن و دوباره روی کارت بزن.'
+                          : 'در حال بارگذاری پلیر… اگر بالا نیامد، VPN را روشن کن.'}
+                      </p>
+                    </div>
+                  )}
+                </div>
               ) : null}
             </div>
             <div className="flex items-center justify-between gap-3 mt-3">

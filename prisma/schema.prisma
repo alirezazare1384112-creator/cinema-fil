@@ -114,3 +114,20 @@ model Quote {
   @@index([mediaId])
   @@index([createdAt])
 }
+
+/// بخش «اخبار» — هر خبر فقط با یک لینک اضافه می‌شود؛ عنوان/تصویر/خلاصه
+/// از خودِ صفحهٔ مبدأ خوانده می‌شود (کاربر لازم نیست چیزی تایپ کند).
+model News {
+  id            String    @id @default(cuid())
+  title         String
+  url           String    @unique
+  source        String?
+  imageUrl      String?
+  summary       String?
+  category      String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([createdAt])
+  @@index([source])
+}

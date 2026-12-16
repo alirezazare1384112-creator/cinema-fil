@@ -78,8 +78,25 @@ async function assertPublicHttpUrl(raw: string): Promise<URL> {
   return u
 }
 
-/** پخش فایل ویدیویی مستقیم از سایت مبدأ — با حفظ Range تا جست‌وجوی داخل ویدیو کار کند. */
-async function streamRemote(request: NextRequest, raw: string): Promise<Response> {
+/** نام فایل برای هدر Content-Disposition — فقط ASCII امن، به‌همراه نسخهٔ UTF-8 */
+function contentDisposition(name: string): string {
+  const safe = name || 'download'
+  const ascii = /[^\x20-\x7E]/.test(safe)
+    ? `download${path.extname(safe).replace(/[^\x20-\x7E]/g, '')}`
+    : safe.replace(/["\\]/g, '_')
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(safe)}`
+}
+
+/**
+ * پخش/دانلود فایل ویدیویی مستقیم از سایت مبدأ — با حفظ Range تا جست‌وجوی
+ * داخل ویدیو کار کند.
+ *
+ * چرا از خودِ سایت مبدأ دانلود نمی‌شود؟ مرورگر کاربر معمولاً پشتِ فیلترشکن
+ * سیستم (Psiphon/…) است و همان دامنه را رد می‌کند (خطای 0 بایت)، در حالی که
+ * سرور (Node) بدون استفاده از پروکسی سیستم وصل می‌شود. با عبور دادن لینک‌ها
+ * از همین مسیر، دانلود/پخش بدون توجه به وضعیت فیلترشکن کار می‌کند.
+ */
+async function streamRemote(request: NextRequest, raw: string, download: boolean): Promise<Response> {
   const u = await assertPublicHttpUrl(raw)
 
   const headers: Record<string, string> = {
@@ -104,7 +121,8 @@ async function streamRemote(request: NextRequest, raw: string): Promise<Response
   const out = new Headers()
   out.set('Content-Type', MIME[ext] || upstream.headers.get('content-type') || 'application/octet-stream')
   out.set('Accept-Ranges', 'bytes')
-  out.set('Cache-Control', 'public, max-age=3600')
+  out.set('Cache-Control', download ? 'private, no-store' : 'public, max-age=3600')
+  if (download) out.set('Content-Disposition', contentDisposition(path.basename(u.pathname)))
   const cr = upstream.headers.get('content-range')
   if (cr) out.set('Content-Range', cr)
   const cl = upstream.headers.get('content-length')
@@ -120,7 +138,7 @@ export async function GET(request: NextRequest) {
     const remoteUrl = searchParams.get('url')
 
     if (remoteUrl) {
-      return await streamRemote(request, remoteUrl)
+      return await streamRemote(request, remoteUrl, searchParams.get('download') === '1')
     }
 
     if (!file || !path.isAbsolute(file)) {
@@ -152,7 +170,7 @@ export async function GET(request: NextRequest) {
       const headers = new Headers()
       headers.set('Content-Type', contentType)
       headers.set('Content-Length', String(total))
-      headers.set('Content-Disposition', `attachment; filename="${encodeURIComponent(path.basename(file))}"`)
+      headers.set('Content-Disposition', contentDisposition(path.basename(file)))
       headers.set('Cache-Control', 'no-store')
       const stream = fs.createReadStream(file)
       return new Response(stream as unknown as BodyInit, { status: 200, headers })

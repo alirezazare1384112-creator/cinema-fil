@@ -31,6 +31,8 @@ export interface F2MItem {
 export interface F2MListResult {
   results: F2MItem[]
   hasMore: boolean
+  /** داده از کشِ ذخیره‌شده آمده چون منبع در دسترس نبود */
+  stale?: boolean
 }
 
 export interface F2MDownload {
@@ -56,13 +58,25 @@ export interface F2MDetails {
   imdbId: string | null
 }
 
-const F2M_BASE = (process.env.F2M_BASE || 'https://f2medx.top').replace(/\/+$/, '')
+const DEFAULT_F2M_BASE = 'https://f2medx.top'
+
+/**
+ * منبع‌ها از F2M_BASES (با کاما) خوانده می‌شوند؛ F2M_BASE برای سازگاری
+ * با تنظیمات قبلی حفظ شده است. دامنهٔ جایگزین بدون تنظیم صریح فعال نمی‌شود.
+ */
+const configuredBases = (process.env.F2M_BASES || process.env.F2M_BASE || DEFAULT_F2M_BASE)
+  .split(',')
+  .map((value) => value.trim().replace(/\/+$/, ''))
+  .filter((value, index, all) => /^https?:\/\//i.test(value) && all.indexOf(value) === index)
+const F2M_BASES = configuredBases.length ? configuredBases : [DEFAULT_F2M_BASE]
+let activeBase = F2M_BASES[0]
 
 const LIST_TTL = 5 * 60 * 1000
 const GENRE_TTL = 24 * 60 * 60 * 1000
 const DETAILS_TTL = 24 * 60 * 60 * 1000
-const REQUEST_TIMEOUT = 12000
+const REQUEST_TIMEOUT = 9000
 const MAX_CACHE_ENTRIES = 80
+const STALE_CACHE_TTL = 7 * 24 * 60 * 60 * 1000
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
@@ -98,11 +112,32 @@ export const F2M_GENRE_IDS: Record<string, number> = {
 
 interface CacheEntry {
   exp: number
+  staleExp: number
   html: string
 }
 
+interface LoadedHtml {
+  html: string
+  stale: boolean
+  base: string
+}
+
+export interface F2MHealth {
+  ok: boolean
+  source: string
+  configuredSources: string[]
+  status?: number
+  latencyMs: number
+  checkedAt: number
+  lastSuccessfulFetchAt: number | null
+  cacheStale: boolean
+  error?: string
+}
+
 const htmlCache = new Map<string, CacheEntry>()
-const inflight = new Map<string, Promise<string>>()
+const inflight = new Map<string, Promise<LoadedHtml>>()
+let lastSuccessfulFetchAt: number | null = null
+let healthCache: { value: F2MHealth; exp: number } | null = null
 
 function trimCache() {
   if (htmlCache.size <= MAX_CACHE_ENTRIES) return
@@ -123,7 +158,22 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function requestHtml(url: string): Promise<string> {
+function sourceUrl(base: string, url: string): string {
+  const parsed = new URL(url)
+  const baseUrl = new URL(base)
+  parsed.protocol = baseUrl.protocol
+  parsed.host = baseUrl.host
+  return parsed.toString()
+}
+
+function sourceError(error: unknown, base: string): Error {
+  if (error instanceof Error && /کد \d+/.test(error.message)) return error
+  const message = error instanceof Error ? error.message : ''
+  if (/timeout|abort|timed out/i.test(message)) return new Error(`منبع ${base} پاسخ نداد (timeout)`)
+  return new Error(`منبع ${base} در دسترس نیست`)
+}
+
+async function requestHtml(url: string, base: string): Promise<string> {
   let lastError: unknown = null
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
@@ -131,7 +181,7 @@ async function requestHtml(url: string): Promise<string> {
     let response: Response
 
     try {
-      response = await fetch(url, {
+      response = await fetch(sourceUrl(base, url), {
         headers: {
           'User-Agent': USER_AGENT,
           'Accept-Language': 'fa,en;q=0.8'
@@ -142,29 +192,36 @@ async function requestHtml(url: string): Promise<string> {
     } catch (error) {
       lastError = error
       if (!retry) break
-      await delay(300 * attempt)
+      await delay(250 * attempt)
       continue
     }
 
     if (response.ok) {
       try {
-        return await response.text()
+        const html = await response.text()
+        if (html.length < 500 || /just a moment|cf-chl-|challenge-platform/i.test(html)) {
+          lastError = new Error(`منبع ${base} صفحهٔ قابل‌خواندن برنگرداند`)
+        } else {
+          lastSuccessfulFetchAt = Date.now()
+          return html
+        }
       } catch (error) {
         lastError = error
-        if (!retry) break
-        await delay(300 * attempt)
-        continue
       }
+      if (!retry) break
+      await delay(250 * attempt)
+      continue
     }
 
-    const statusError = new Error(`سایت فیلم با کد ${response.status} پاسخ داد`)
-    if (response.status < 500) throw statusError
+    const statusError = new Error(`منبع ${base} با کد ${response.status} پاسخ داد`)
+    if (response.status === 403 || response.status === 429) throw statusError
     lastError = statusError
+    if (!retry && response.status < 500) break
     if (!retry) break
-    await delay(300 * attempt)
+    await delay(250 * attempt)
   }
 
-  throw lastError instanceof Error ? lastError : new Error('ارتباط با سایت فیلم ناموفق بود')
+  throw sourceError(lastError, base)
 }
 
 // کش صفحات روی دیسک → بعد از ری‌استارت سرور یا هات‌ریلود در حالت dev هم
@@ -175,13 +232,16 @@ function htmlCachePath(url: string): string {
   return path.join(HTML_CACHE_DIR, `${createHash('sha256').update(url).digest('hex').slice(0, 32)}.json`)
 }
 
-async function readHtmlFromDisk(url: string): Promise<string | null> {
+async function readHtmlFromDisk(url: string): Promise<{ html: string; stale: boolean } | null> {
   try {
     const raw = await fs.readFile(htmlCachePath(url), 'utf8')
-    const parsed = JSON.parse(raw) as { exp: number; html: string }
-    if (parsed && parsed.exp > Date.now() && typeof parsed.html === 'string') return parsed.html
+    const parsed = JSON.parse(raw) as { exp: number; staleExp?: number; html: string }
+    const staleExp = parsed.staleExp || parsed.exp
+    if (parsed && staleExp > Date.now() && typeof parsed.html === 'string') {
+      return { html: parsed.html, stale: parsed.exp <= Date.now() }
+    }
   } catch {
-    // فایل نیست یا خراب است → از سایت می‌گیریم
+    // فایل نیست یا خراب است → از منبع بعدی می‌گیریم
   }
   return null
 }
@@ -189,33 +249,48 @@ async function readHtmlFromDisk(url: string): Promise<string | null> {
 async function writeHtmlToDisk(url: string, exp: number, html: string): Promise<void> {
   try {
     await fs.mkdir(HTML_CACHE_DIR, { recursive: true })
-    await fs.writeFile(htmlCachePath(url), JSON.stringify({ exp, html }), 'utf8')
+    await fs.writeFile(htmlCachePath(url), JSON.stringify({ exp, staleExp: exp + STALE_CACHE_TTL, html }), 'utf8')
   } catch {
     // دیسک در دسترس نیست → فقط کش حافظه می‌ماند
   }
 }
 
-async function loadHtml(url: string, ttl: number): Promise<string> {
+async function loadHtml(url: string, ttl: number): Promise<LoadedHtml> {
   const cached = htmlCache.get(url)
-  if (cached && cached.exp > Date.now()) return cached.html
+  if (cached && cached.exp > Date.now()) return { html: cached.html, stale: false, base: activeBase }
 
   const running = inflight.get(url)
   if (running) return running
 
-  const task = (async () => {
-    const fromDisk = await readHtmlFromDisk(url)
-    if (fromDisk) {
-      htmlCache.set(url, { exp: Date.now() + ttl, html: fromDisk })
-      trimCache()
-      return fromDisk
+  const task = (async (): Promise<LoadedHtml> => {
+    const staleCandidates: { html: string; base: string }[] = []
+    const disk = await readHtmlFromDisk(url)
+    if (disk) {
+      if (!disk.stale) {
+        htmlCache.set(url, { exp: Date.now() + ttl, staleExp: Date.now() + ttl + STALE_CACHE_TTL, html: disk.html })
+        trimCache()
+        return { html: disk.html, stale: false, base: activeBase }
+      }
+      staleCandidates.push({ html: disk.html, base: activeBase })
     }
 
-    const html = await requestHtml(url)
-    const exp = Date.now() + ttl
-    htmlCache.set(url, { exp, html })
-    trimCache()
-    void writeHtmlToDisk(url, exp, html)
-    return html
+    let lastError: unknown = null
+    for (const base of [activeBase, ...F2M_BASES.filter((candidate) => candidate !== activeBase)]) {
+      try {
+        const html = await requestHtml(url, base)
+        activeBase = base
+        const exp = Date.now() + ttl
+        htmlCache.set(url, { exp, staleExp: exp + STALE_CACHE_TTL, html })
+        trimCache()
+        void writeHtmlToDisk(url, exp, html)
+        return { html, stale: false, base }
+      } catch (error) {
+        lastError = error
+      }
+    }
+
+    if (staleCandidates.length) return { ...staleCandidates[0], stale: true }
+    throw lastError instanceof Error ? lastError : new Error('هیچ منبع کشف در دسترس نیست')
   })()
 
   inflight.set(url, task)
@@ -245,7 +320,7 @@ function absoluteUrl(value: string): string {
   if (!value) return ''
   if (value.startsWith('http')) return value
   if (value.startsWith('//')) return `https:${value}`
-  return `${F2M_BASE}${value.startsWith('/') ? '' : '/'}${value}`
+  return `${activeBase}${value.startsWith('/') ? '' : '/'}${value}`
 }
 
 function extractYear(block: string, title: string): string {
@@ -348,13 +423,13 @@ function hasSearchNextPage(html: string): boolean {
 }
 
 function archiveUrl(type: 'movie' | 'tv', genre: string | undefined, sortby: F2MSort, page: number): string {
-  const base = genre ? `${F2M_BASE}/genres/${genre}/?type=${type === 'tv' ? 'series' : 'movie'}` : `${F2M_BASE}/${type === 'tv' ? 'series' : 'movies'}/`
+  const base = genre ? `${activeBase}/genres/${genre}/?type=${type === 'tv' ? 'series' : 'movie'}` : `${activeBase}/${type === 'tv' ? 'series' : 'movies'}/`
   const separator = base.includes('?') ? '&' : '?'
   return `${base}${separator}sortby=${sortby}&paged=${page}`
 }
 
 function searchUrl(query: string, page: number): string {
-  return `${F2M_BASE}/?s=${encodeURIComponent(query)}&paged=${page}`
+  return `${activeBase}/?s=${encodeURIComponent(query)}&paged=${page}`
 }
 
 async function fetchArchive(
@@ -364,8 +439,8 @@ async function fetchArchive(
   page: number
 ): Promise<F2MListResult> {
   const url = archiveUrl(type, genre, sortby, page)
-  const html = await loadHtml(url, LIST_TTL)
-  return { results: parseEntries(html, type), hasMore: hasNextPage(html) }
+  const loaded = await loadHtml(url, LIST_TTL)
+  return { results: parseEntries(loaded.html, type), hasMore: hasNextPage(loaded.html), stale: loaded.stale }
 }
 
 export async function fetchList(options: {
@@ -382,12 +457,22 @@ export async function fetchList(options: {
 
   if (query) {
     const siteType = options.type === 'all' ? 'both' : options.type === 'tv' ? 'series' : 'movie'
-    const html = await loadHtml(`${searchUrl(query, page)}&type=${siteType}`, LIST_TTL)
-    return { results: parseEntries(html, null), hasMore: hasSearchNextPage(html) }
+    const loaded = await loadHtml(`${searchUrl(query, page)}&type=${siteType}`, LIST_TTL)
+    return { results: parseEntries(loaded.html, null), hasMore: hasSearchNextPage(loaded.html), stale: loaded.stale }
   }
 
   const wanted: ('movie' | 'tv')[] = options.type === 'all' ? ['movie', 'tv'] : [options.type]
-  const parts = await Promise.all(wanted.map((type) => fetchArchive(type, genre, sortby, page)))
+  // شکستِ یکی نباید نتیجهٔ سالمِ دیگری را از بین ببرد (قبلاً Promise.all کل
+  // صفحه را خالی می‌کرد وقتی فقط یکی از «فیلم‌ها/سریال‌ها» خطا می‌داد).
+  const settled = await Promise.allSettled(wanted.map((type) => fetchArchive(type, genre, sortby, page)))
+  const parts = settled
+    .filter((entry): entry is PromiseFulfilledResult<F2MListResult> => entry.status === 'fulfilled')
+    .map((entry) => entry.value)
+
+  if (parts.length === 0) {
+    const firstError = settled.find((entry) => entry.status === 'rejected') as PromiseRejectedResult | undefined
+    throw firstError?.reason instanceof Error ? firstError.reason : new Error('ارتباط با منبع کشف ناموفق بود')
+  }
 
   const results: F2MItem[] = []
   const seen = new Set<string>()
@@ -400,7 +485,7 @@ export async function fetchList(options: {
     }
   }
 
-  return { results, hasMore: parts.some((part) => part.hasMore) }
+  return { results, hasMore: parts.some((part) => part.hasMore), stale: parts.some((part) => part.stale) }
 }
 
 /**
@@ -478,9 +563,9 @@ function parseGenreBlock(block: string, type: 'movie' | 'tv'): F2MGenre[] {
 }
 
 export async function fetchGenres(): Promise<F2MGenre[]> {
-  const html = await loadHtml(`${F2M_BASE}/`, GENRE_TTL)
-  const movieGenres = parseGenreBlock(extractBlock(html, 'genres-movies'), 'movie')
-  const tvGenres = parseGenreBlock(extractBlock(html, 'genres-series'), 'tv')
+  const loaded = await loadHtml(`${activeBase}/`, GENRE_TTL)
+  const movieGenres = parseGenreBlock(extractBlock(loaded.html, 'genres-movies'), 'movie')
+  const tvGenres = parseGenreBlock(extractBlock(loaded.html, 'genres-series'), 'tv')
   return [...movieGenres, ...tvGenres]
 }
 
@@ -500,11 +585,69 @@ export async function warmCaches(): Promise<void> {
 function isSameHost(url: string): boolean {
   try {
     const target = new URL(url)
-    const base = new URL(F2M_BASE)
-    return target.hostname.replace(/^www\./, '') === base.hostname.replace(/^www\./, '')
+    const host = target.hostname.replace(/^www\./, '')
+    return F2M_BASES.some((candidate) => {
+      try {
+        return new URL(candidate).hostname.replace(/^www\./, '') === host
+      } catch {
+        return false
+      }
+    })
   } catch {
     return false
   }
+}
+
+/**
+ * سلامت منابع کشف: منبع فعال و هر منبع دیگری با تایم‌اوت کوتاه سنجیده می‌شوند.
+ * نتیجه ۳۰ ثانیه کش می‌شود تا صفحهٔ «کشف» با هر بار باز شدن، سایت را نزند.
+ */
+export async function getF2MHealth(force = false): Promise<F2MHealth> {
+  if (!force && healthCache && healthCache.exp > Date.now()) return healthCache.value
+
+  const started = Date.now()
+  let ok = false
+  let status: number | undefined
+  let error: string | undefined
+
+  for (const base of [activeBase, ...F2M_BASES.filter((candidate) => candidate !== activeBase)]) {
+    try {
+      const res = await fetch(`${base}/`, {
+        headers: { 'User-Agent': USER_AGENT, 'Accept-Language': 'fa,en;q=0.8' },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000)
+      })
+      status = res.status
+      if (res.ok) {
+        const html = await res.text()
+        if (html.length >= 500) {
+          activeBase = base
+          ok = true
+          lastSuccessfulFetchAt = Date.now()
+          break
+        }
+        error = 'پاسخ منبع قابل خواندن نبود'
+      } else {
+        error = `منبع با کد ${res.status} پاسخ داد`
+      }
+    } catch (err) {
+      error = err instanceof Error && /timeout|abort/i.test(err.message) ? 'منبع پاسخ نداد (timeout)' : 'ارتباط با منبع برقرار نشد'
+    }
+  }
+
+  const value: F2MHealth = {
+    ok,
+    source: activeBase,
+    configuredSources: F2M_BASES,
+    status,
+    latencyMs: Date.now() - started,
+    checkedAt: Date.now(),
+    lastSuccessfulFetchAt,
+    cacheStale: !ok && lastSuccessfulFetchAt !== null,
+    error: ok ? undefined : error
+  }
+  healthCache = { value, exp: Date.now() + 30 * 1000 }
+  return value
 }
 
 const BOILERPLATE_MARKERS = [
@@ -564,10 +707,11 @@ export async function fetchDetails(url: string): Promise<F2MDetails> {
 
   // صفحهٔ فیلم و زیرنویس (Subzone) هم‌زمان گرفته می‌شوند → زمان پاسخ برابر
   // بزرگ‌ترین درخواست است نه جمعشان (حدود ۵۰۰ تا ۷۰۰ میلی‌ثانیه کمتر).
-  const [html, subzoneLink] = await Promise.all([
+  const [loaded, subzoneLink] = await Promise.all([
     loadHtml(url, DETAILS_TTL),
     resolveSubzoneLink(url).catch(() => null)
   ])
+  const html = loaded.html
   const posterMatch = html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]*)"/)
 
   return {
@@ -812,8 +956,8 @@ async function extractSubtitles(html: string, url: string, subzoneLink: string |
   // ۲) جستجو بر اساس عنوان
   const query = `${SUBZONE_BASE}/subtitles/searchbytitle?query=${encodeURIComponent(title || slug.replace(/-/g, ' '))}`
   try {
-    const searchHtml = await loadHtml(query, SUBZONE_TTL)
-    const slugs = Array.from(searchHtml.matchAll(/href="(\/subtitles\/[^"?#]+)"/g)).map((x) => x[1])
+    const loaded = await loadHtml(query, SUBZONE_TTL)
+    const slugs = Array.from(loaded.html.matchAll(/href="(\/subtitles\/[^"?#]+)"/g)).map((x) => x[1])
     if (slugs.length) {
       const want = slugify(title) || candidates[0] || ''
       const exact = slugs.find((s) => s === `/subtitles/${want}`)

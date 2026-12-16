@@ -8,18 +8,90 @@ interface LinkPreview {
   videoUrl: string | null
   watchUrl: string | null
   thumbnail: string | null
+  /** عنوان صفحهٔ مبدأ (og:title / <title>) — برای عنوان خودکار ادیت و خبر */
+  pageTitle?: string | null
+  /** توضیح کوتاه صفحه (og:description) */
+  pageDescription?: string | null
   /** پین تصویری (بدون ویدیو) یا ویدیویی — برای UI تا تصویر تکراری نمایش داده نشود */
   mediaType?: 'image' | 'video' | null
+  /** صفحهٔ مبدأ از سرور قابل خواندن نبود (فیلتر شبکه یا پستِ غیرعمومی) */
+  blocked?: boolean
 }
 
 const BROWSER_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 
+/** رمزگشایی سبکِ entityهای HTML برای متنِ عنوان/توضیح */
+function decodeEntities(value: string): string {
+  return value
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;|&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function metaContent(html: string, key: string): string | null {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const patterns = [
+    new RegExp(`<meta[^>]+(?:property|name)=["']${escaped}["'][^>]+content=["']([^"']*)["']`, 'i'),
+    new RegExp(`<meta[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']${escaped}["']`, 'i')
+  ]
+  for (const re of patterns) {
+    const m = html.match(re)
+    if (m && m[1].trim()) return decodeEntities(m[1]).slice(0, 300)
+  }
+  return null
+}
+
 function extractOgImage(html: string): string | null {
-  const m =
-    html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
-    html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i)
-  return m ? m[1] : null
+  return metaContent(html, 'og:image') || metaContent(html, 'twitter:image')
+}
+
+/** عنوان صفحه: og:title → twitter:title → <title> */
+function extractPageTitle(html: string): string | null {
+  const og = metaContent(html, 'og:title') || metaContent(html, 'twitter:title')
+  if (og) return og
+  const t = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)
+  return t ? decodeEntities(t[1]).slice(0, 300) : null
+}
+
+/** توضیح صفحه: og:description → meta description */
+function extractPageDescription(html: string): string | null {
+  return metaContent(html, 'og:description') || metaContent(html, 'description')
+}
+
+interface PageMeta {
+  title: string | null
+  description: string | null
+  image: string | null
+}
+
+/** خواندن عنوان/توضیح/تصویر یک صفحهٔ عمومی (خبر، مقاله، پست) */
+async function fetchPageMeta(pageUrl: string): Promise<PageMeta> {
+  try {
+    const res = await fetch(pageUrl, {
+      headers: { 'User-Agent': BROWSER_UA },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(7000)
+    })
+    if (!res.ok) return { title: null, description: null, image: null }
+    const type = res.headers.get('content-type') || ''
+    if (!/text\/html|application\/xhtml/i.test(type)) return { title: null, description: null, image: null }
+    const html = (await res.text()).slice(0, 400_000)
+    return {
+      title: extractPageTitle(html),
+      description: extractPageDescription(html),
+      image: extractOgImage(html)
+    }
+  } catch {
+    return { title: null, description: null, image: null }
+  }
 }
 
 /** بهترین mp4 قابل‌پخش در مرورگر از دلِ HTML صفحهٔ پین (JSON-escape شده)؛ نسخه‌های HEVC رد می‌شوند. */
@@ -107,11 +179,16 @@ async function resolveLink(raw: string): Promise<LinkPreview> {
 
   // ── Pinterest ──────────────────────────────────────────────
   if (host === 'pin.it' || host.endsWith('pinimg.com') || host.includes('pinterest.')) {
-    const pinId = finalUrl.pathname.match(/\/pin\/(\d+)/)?.[1] ?? null
+    // پینترست لینک‌های متنوعی دارد: /pin/123/ یا /pin/123 یا لینک‌های کوتاه pin.it/abc
+    const pinId = finalUrl.pathname.match(/\/(?:pin|sent)\/(\d+)/)?.[1] ?? null
     const pin = pinId ? await fetchPinterestPin(pinId) : null
+    
+    // اگر پین ویدیو باشد ولی مستقیم پخش نشود، امبدِ رسمی را می‌دهیم
+    const embedUrl = pinId ? `https://assets.pinterest.com/ext/embed.html?id=${pinId}` : null
+    
     return {
       platform: 'Pinterest',
-      embedUrl: pinId ? `https://assets.pinterest.com/ext/embed.html?id=${pinId}` : null,
+      embedUrl,
       videoUrl: pin?.directVideoUrl ?? null,
       watchUrl: pinId ? `https://www.pinterest.com/pin/${pinId}/` : finalUrl.toString(),
       thumbnail: pin?.url ?? null,
@@ -120,19 +197,26 @@ async function resolveLink(raw: string): Promise<LinkPreview> {
   }
 
   // ── Instagram ──────────────────────────────────────────────
-  if (host === 'instagram.com' || host.endsWith('.instagram.com')) {
-    const m = finalUrl.pathname.match(/^\/(p|reel|reels|tv)\/([A-Za-z0-9_-]+)/)
+  if (host === 'instagram.com' || host.endsWith('.instagram.com') || host === 'instagr.am') {
+    // الگوهای استاندارد و اشتراک‌گذاری شده (/reels/, /reel/, /p/, /tv/, /share/p/, /share/reel/)
+    const m = finalUrl.pathname.match(/(?:\/(?:p|reel|reels|tv|share\/(?:p|reel)))\/([A-Za-z0-9_-]+)/)
     if (m) {
-      const kind = m[1] === 'reels' ? 'reel' : m[1]
-      const code = m[2]
-      const watchUrl = `https://www.instagram.com/${kind}/${code}/`
+      const code = m[1]
+      // همیشه از /p/ استفاده می‌کنیم چون برای Reel ها هم به درستی به /embed/ هدایت می‌شود
+      const watchUrl = `https://www.instagram.com/p/${code}/`
       const thumbnail = await fetchOgImage(watchUrl)
+      
+      // برای دور زدن فیلترینگ، به‌جای لینکِ مستقیمِ اینستاگرام، از آدرسِ پروکسیِ خودمان استفاده می‌کنیم
+      const proxyEmbed = `/api/link-preview/proxy?code=${code}`
+      
       return {
         platform: 'Instagram',
-        embedUrl: `https://www.instagram.com/${kind}/${code}/embed/`,
+        embedUrl: proxyEmbed,
         videoUrl: null,
         watchUrl,
-        thumbnail
+        thumbnail,
+        // اگر تصویرِ شاخص از سرور خوانده نشد، احتمالاً کل شبکه برای سرور مسدود است
+        blocked: !thumbnail
       }
     }
     return { platform: 'Instagram', embedUrl: null, videoUrl: null, watchUrl: finalUrl.toString(), thumbnail: null }
@@ -143,7 +227,19 @@ async function resolveLink(raw: string): Promise<LinkPreview> {
     return { platform: 'Video', embedUrl: null, videoUrl: finalUrl.toString(), watchUrl: null, thumbnail: null }
   }
 
-  return { platform: null, embedUrl: null, videoUrl: null, watchUrl: finalUrl.toString(), thumbnail: null }
+  // ── صفحهٔ عمومی (خبر، مقاله، پستِ متنی) ────────────────────
+  // عنوان و توضیح صفحه خوانده می‌شود تا «افزودن با لینک» بدون پرسیدن نام
+  // کار کند (ادیت و بخش اخبار از همین استفاده می‌کنند).
+  const meta = await fetchPageMeta(finalUrl.toString())
+  return {
+    platform: null,
+    embedUrl: null,
+    videoUrl: null,
+    watchUrl: finalUrl.toString(),
+    thumbnail: meta.image,
+    pageTitle: meta.title,
+    pageDescription: meta.description
+  }
 }
 
 /** کش در حافظهٔ سرور — کلیک مجدد روی کارت/لینک قبلی بدون شبکه، آنی باز می‌شود. */
@@ -164,8 +260,12 @@ export async function GET(request: Request) {
 
   try {
     const preview = await resolveLink(url)
-    if (previewCache.size > 200) previewCache.clear()
-    previewCache.set(url, { data: preview, ts: Date.now() })
+    // نتیجهٔ «در دسترس نبود» کش نمی‌شود؛ وگرنه بعد از روشن کردن VPN تا نیم
+    // ساعت همان پاسخِ ناموفق برگردانده می‌شد و کاربر فکر می‌کرد هنوز خراب است.
+    if (!preview.blocked) {
+      if (previewCache.size > 200) previewCache.clear()
+      previewCache.set(url, { data: preview, ts: Date.now() })
+    }
     return NextResponse.json(preview)
   } catch (err) {
     const message = err instanceof Error ? err.message : 'unknown'

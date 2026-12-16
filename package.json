@@ -2,7 +2,7 @@
   "name": "cinephile-vault",
   "version": "1.0.0",
   "private": true,
-  "description": "Personal movie/TV tracker with local media library, fan-edit gallery, and quotes collector — runs fully on your own computer.",
+  "description": "Personal movie/TV tracker with local media library, fan-edit gallery, and cinema news feed — runs fully on your own computer.",
   "license": "MIT",
   "author": "Alireza Zare <https://github.com/alirezazare1384112-creator>",
   "main": "electron/main.cjs",
@@ -29,7 +29,9 @@
   "scripts": {
     "dev": "next dev",
     "build": "prisma generate && next build",
+    "build:fast": "prisma generate && cross-env NEXT_DIST_DIR=.next-prod next build",
     "start": "next start",
+    "start:fast": "cross-env NEXT_DIST_DIR=.next-prod next start",
     "lint": "eslint",
     "postinstall": "prisma generate",
     "db:push": "prisma db push",

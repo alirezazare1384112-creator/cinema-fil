@@ -100,11 +100,24 @@ interface PlayScriptOptions {
   requireFile: boolean
   /** برای URL فقط باز کن، تأیید نکن */
   verify: boolean
+  /** چند ثانیه برای دیده شدن عنوانِ فایل صبر کن؟ */
+  verifySeconds: number
+  /**
+   * اگر نام فایل در عنوان پنجره پیدا نشد ولی خودِ پخش‌کننده بالا آمده باشد،
+   * «باز شد» حساب شود. برای URLهای آنلاین لازم است چون PotPlayer تا خواندن
+   * هدرِ شبکهٔ فایل (چند ثانیه) فقط «Daum PotPlayer» را نشان می‌دهد.
+   */
+  markerFallback: boolean
 }
 
 /**
  * یک اسکریپت واحد: بستن مؤدبانه → در صورت لزوم کشتن اجباری → اجرا →
  * پایش عنوان پنجره تا دیده شدن فایل درخواستی.
+ *
+ * خروجی‌ها:
+ *   PLAYRESULT = OK (نام فایل دیده شد) | OPENED (فقط پخش‌کننده دیده شد)
+ *              | SKIP (بدون تأیید) | FAIL
+ *   ALIVE_AFTER_SPAWN = تعداد پروسه‌های پخش‌کنندهٔ زنده بعد از اجرا
  */
 function buildPlayScript(opts: PlayScriptOptions): string {
   const needles = buildNeedles(opts.target).map((n) => `'${b64(n)}'`).join(',')
@@ -123,6 +136,8 @@ $needles = @($needles | ForEach-Object { [Text.Encoding]::UTF8.GetString([Conver
 $markers = @($markers | ForEach-Object { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_)).ToLower() })
 $requireFile = ${opts.requireFile ? '$true' : '$false'}
 $doVerify = ${opts.verify ? '$true' : '$false'}
+$markerFallback = ${opts.markerFallback ? '$true' : '$false'}
+$verifySeconds = ${opts.verifySeconds}
 
 Add-Type @"
 using System;
@@ -213,21 +228,30 @@ if ($exe -ne '') {
 } else {
   try { Start-Process -FilePath $file | Out-Null; $spawned = 1 } catch { $spawned = 0 }
 }
+$aliveAfterSpawn = Get-Alive
 
 # 3) تأیید: عنوان پنجره باید فایل درخواستی (یا یک پخش‌کننده) را نشان دهد
+#    برای URLهای آنلاین، PotPlayer تا خواندن هدر شبکه چند ثانیه فقط نامِ
+#    خودش را نشان می‌دهد؛ پس اول نام فایل را می‌گردیم و در صورت نبودِ آن،
+#    خودِ پخش‌کننده را «باز شد» حساب می‌کنیم (فقط وقتی markerFallback روشن باشد).
 $title = ''
 $ok = $false
+$markerSeen = $false
 if ($doVerify) {
-  $deadline = (Get-Date).AddSeconds(5)
+  $deadline = (Get-Date).AddSeconds($verifySeconds)
   while ((Get-Date) -lt $deadline -and -not $ok) {
     foreach ($t in (Get-Titles)) {
       $lt = $t.ToLower()
+      $hitFile = $false
       if ($requireFile) {
-        foreach ($n in $needles) { if ($lt.Contains($n)) { $title = $t; $ok = $true; if ([PlayWin]::IsIconic($h)) { [void][PlayWin]::ShowWindow($h, 9) } break } }
+        foreach ($n in $needles) { if ($lt.Contains($n)) { $hitFile = $true; break } }
       } else {
-        foreach ($m in $markers) { if ($lt.Contains($m)) { $title = $t; $ok = $true; if ([PlayWin]::IsIconic($h)) { [void][PlayWin]::ShowWindow($h, 9) } break } }
+        foreach ($m in $markers) { if ($lt.Contains($m)) { $hitFile = $true; break } }
       }
-      if ($ok) { break }
+      if ($hitFile) { $title = $t; $ok = $true; break }
+      if ($markerFallback) {
+        foreach ($m in $markers) { if ($lt.Contains($m)) { $markerSeen = $true; break } }
+      }
     }
     if (-not $ok) { Start-Sleep -Milliseconds 250 }
   }
@@ -236,11 +260,13 @@ if ($doVerify) {
 $result = 'FAIL'
 if (-not $doVerify) { $result = 'SKIP' }
 elseif ($ok) { $result = 'OK' }
+elseif ($markerFallback -and $markerSeen) { $result = 'OPENED' }
 
 Write-Output ("PLAYRESULT=" + $result)
 Write-Output ("CLOSED=" + $closed)
 Write-Output ("FORCED=" + $forced)
 Write-Output ("ALIVE_AFTER_CLOSE=" + $aliveAfterClose)
+Write-Output ("ALIVE_AFTER_SPAWN=" + $aliveAfterSpawn)
 Write-Output ("SPAWNED=" + $spawned)
 Write-Output ("TITLE=" + $title)
 Write-Output ("MS=" + [int]$sw.ElapsedMilliseconds)
@@ -397,23 +423,38 @@ interface OpenOutcome {
   error?: string
 }
 
+interface OpenVerifyOptions {
+  verify: boolean
+  /** چند ثانیه برای دیده شدن عنوان پنجره صبر شود (پیش‌فرض ۵ ثانیه) */
+  verifySeconds?: number
+  /** حداکثر تلاش (پیش‌فرض ۳ — برای URL چون بازِ چندباره فقط چشمک زدن است، ۱) */
+  maxAttempts?: number
+  /** اگر نام فایل دیده نشد ولی پخش‌کننده بالا آمده بود، موفق حساب شود */
+  markerFallback?: boolean
+}
+
 /**
  * باز کردن فایل و تأیید اینکه همان فایل روی صفحه است.
  * هر تلاش = یک اسکریپت PowerShell (بستن + اجرا + پایش عنوان پنجره).
  */
-async function openAndVerify(target: string, opts: { verify: boolean } = { verify: true }): Promise<OpenOutcome> {
+async function openAndVerify(target: string, opts: OpenVerifyOptions = { verify: true }): Promise<OpenOutcome> {
   const exe = firstAvailableDesktopPlayer()
   const player = exe ? path.basename(exe) : 'default'
   const requireFile = !!exe && opts.verify
+  const verifySeconds = opts.verifySeconds ?? 5
+  const maxAttempts = opts.maxAttempts ?? 3
+  const markerFallback = opts.markerFallback ?? false
   let closedPrevious = 0
   let lastTitle: string | null = null
   let lastMs = 0
-  const MAX_ATTEMPTS = 3
+  const MAX_ATTEMPTS = maxAttempts
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     const out = await runPowerShell(
-      buildPlayScript({ target, exe, requireFile, verify: opts.verify }),
-      25000
+      buildPlayScript({ target, exe, requireFile, verify: opts.verify, verifySeconds, markerFallback }),
+      // اسکریپت باید وقتِ کافی برای Add-Type + بستنِ پخش‌کنندهٔ قبلی +
+      // کلِ پنجرهٔ تأیید داشته باشد؛ وگرنه وسطِ کار کشته می‌شد و خروجی نمی‌داد.
+      verifySeconds * 1000 + 25000
     )
 
     // اگر PowerShell اصلاً جوابی نداد، بی‌صدا رها نمی‌کنیم:
@@ -443,6 +484,20 @@ async function openAndVerify(target: string, opts: { verify: boolean } = { verif
         windowTitle: opts.verify ? lastTitle : null,
         verified: result === 'OK',
         elapsedMs: lastMs
+      }
+    }
+
+    // پخش‌کننده بالا آمده ولی نام فایل هنوز در عنوان پنجره نیست (یا هرگز
+    // نمی‌آید). برای URLهای آنلاین این یعنی پخش شروع شده؛ گزارشِ خطا فقط
+    // باعث می‌شد کاربر پیامِ اشتباه ببیند و پخشِ درست هم «ناموفق» حساب شود.
+    const alive = fieldNumber(out, 'ALIVE_AFTER_SPAWN')
+    if (markerFallback && (result === 'OPENED' || alive > 0)) {
+      console.log(
+        `play-external: player opened, filename not confirmed (result=${result}, alive=${alive}, ${lastMs}ms) -> ${target}`
+      )
+      return {
+        success: true, player, attempts: attempt, closedPrevious,
+        windowTitle: lastTitle, verified: false, elapsedMs: lastMs
       }
     }
 
@@ -520,7 +575,17 @@ export async function POST(request: NextRequest) {
           )
         }
         const outcome = await withPlayLock(() =>
-          requestId === latestRequest ? openAndVerify(target) : Promise.resolve(superseded())
+          requestId === latestRequest
+            ? openAndVerify(target, {
+                verify: true,
+                // استریمِ شبکه‌ای: PotPlayer تا خواندن هدر فایل چند ثانیه فقط
+                // نامِ خودش را نشان می‌دهد (حدود ۷ ثانیه اندازه گرفته شد)؛
+                // پنجرهٔ تأیید بلندتر است و دوباره‌بازکردنِ اجباری حذف شد.
+                verifySeconds: 15,
+                maxAttempts: 1,
+                markerFallback: true
+              })
+            : Promise.resolve(superseded())
         )
         if (!outcome.success) {
           return NextResponse.json({ error: outcome.error, ...outcome }, { status: 502 })
