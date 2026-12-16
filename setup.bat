@@ -9,8 +9,8 @@ echo  ============================================================
 echo                  نصب سینمافیل - Cinephile Vault
 echo  ============================================================
 echo   این ویزارد تمام مراحل نصب را خودکار انجام می‌دهد:
-echo     1. بررسی Node.js (اگر نباشد، نسخهٔ portable نصب می‌شود)
-echo     2. نصب کتابخانه‌ها (1-3 دقیقه)
+echo     1. بررسی Node.js -اگر نباشد، نسخهٔ portable نصب می‌شود
+echo     2. نصب کتابخانه‌ها -1-3 دقیقه
 echo     3. ساخت دیتابیس محلی
 echo     4. ساخت شورتکات دسکتاپ و Start Menu
 echo     5. اجرای برنامه
@@ -41,20 +41,46 @@ if not errorlevel 1 (
     set "NODE_BIN=%NODE_DIR%\node.exe"
     set "NPM_BIN=%NODE_DIR%\npm.cmd"
     set "PATH=%NODE_DIR%;%PATH%"
-    echo  [چک] Node portable (قبلاً نصب‌شده) استفاده می‌شود.
+    echo  [چک] Node portable قبلاً نصب‌شده - استفاده مجدد.
 ) else (
     echo  [چک] Node.js پیدا نشد - در حال نصبِ نسخهٔ portable بدون دسترسی مدیر...
-    echo     نسخه: %NODE_VERSION% (~30MB)
+    echo     نسخه: %NODE_VERSION% - حدود 30MB
     echo [%date% %time%] node download start >> install.log
-    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "$ProgressPreference = 'SilentlyContinue';" ^
-        "Invoke-WebRequest -Uri '%NODE_DIST%' -OutFile '%TEMP%\node.zip' -UseBasicParsing;"
+
+    rem روش ۱: curl (قابل‌اعتمادترین روی ویندوز 10+)
+    where curl >nul 2>nul
+    if not errorlevel 1 (
+        echo  [چک] در حال دانلود با curl...
+        curl -L --fail --connect-timeout 30 --max-time 300 -o "%TEMP%\node.zip" "%NODE_DIST%"
+        if not errorlevel 1 goto node_extract_setup
+    )
+
+    rem روش ۲: PowerShell با TLS 1.2 اجباری
+    echo  [چک] curl ناموفق - تلاش با PowerShell با TLS 1.2...
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -Uri '%NODE_DIST%' -OutFile '%TEMP%\node.zip' -UseBasicParsing"
     if errorlevel 1 goto no_node
+
+    :node_extract_setup
+    rem بررسی اینکه فایل واقعاً دانلود شده
+    if not exist "%TEMP%\node.zip" goto no_node
+    for %%F in ("%TEMP%\node.zip") do if %%~zF LSS 1000000 goto no_node
+
     echo  [چک] استخراج Node.js...
-    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "$ProgressPreference = 'SilentlyContinue';" ^
-        "Expand-Archive -Path '%TEMP%\node.zip' -DestinationPath '%NODE_DIR%' -Force;"
+    if not exist "%NODE_DIR%" mkdir "%NODE_DIR%"
+
+    rem روش ۱: tar (ویندوز 10+)
+    where tar >nul 2>nul
+    if not errorlevel 1 (
+        tar -xf "%TEMP%\node.zip" -C "%NODE_DIR%" --strip-components=0 2>nul
+        if exist "%NODE_DIR%\node.exe" goto node_setup_done
+    )
+
+    rem روش ۲: PowerShell Expand-Archive
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -Path '%TEMP%\node.zip' -DestinationPath '%NODE_DIR%' -Force"
     if errorlevel 1 goto no_node
+
+    :node_setup_done
+    if not exist "%NODE_DIR%\node.exe" goto no_node
     del "%TEMP%\node.zip"
     set "NODE_BIN=%NODE_DIR%\node.exe"
     set "NPM_BIN=%NODE_DIR%\npm.cmd"
@@ -81,7 +107,7 @@ set PRISMA_ENGINES_MIRROR=https://registry.npmmirror.com/-/binary/prisma
 if exist node_modules rmdir /s /q node_modules
 call "%NPM_BIN%" install --no-audit --no-fund --loglevel=error --registry=https://registry.npmmirror.com 2>&1 | findstr /V "npm warn" | findstr /V "deprecated"
 if errorlevel 1 goto install_failed
-echo [%date% %time%] npm install (mirror) OK >> install.log
+echo [%date% %time%] npm install mirror OK >> install.log
 
 :install_done
 if not exist "node_modules\next" goto install_incomplete
@@ -97,7 +123,7 @@ if not exist ".env" (
         echo        .env.example نیست - رد می‌شود.
     )
 ) else (
-    echo        فایل .env از قبل هست (دست نخورده).
+    echo        فایل .env از قبل هست دست نخورده.
 )
 
 rem ===== مرحله ۳: دیتابیس محلی =====
@@ -141,7 +167,7 @@ echo.
 echo   - برنامه در حال اجراست و مرورگر باز می‌شود.
 echo   - برای اجرای بعدی: روی آیکون «Cinephile Vault» دسکتاپ
 echo     دابل‌کلیک کن.
-echo   - برای خاموش کردن، همین پنجره را ببند (X).
+echo   - برای خاموش کردن، همین پنجره را ببند - ضربدر.
 echo  ============================================================
 echo [%date% %time%] install complete >> install.log
 
@@ -175,7 +201,7 @@ echo.
 echo   راه‌حل:
 echo     1. اینترنت/VPN را روشن کن.
 echo     2. یا خودت Node.js را از https://nodejs.org نصب کن
-echo        (نسخه 20 یا بالاتر) و دوباره setup را بزن.
+echo        -نسخه 20 یا بالاتر و دوباره setup را بزن.
 echo  ============================================================
 echo.
 pause

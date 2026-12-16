@@ -58,12 +58,21 @@ export interface F2MDetails {
   imdbId: string | null
 }
 
-const DEFAULT_F2M_BASE = 'https://f2medx.top'
-
 /**
+ * آدرسِ سایتِ فیلم.
+ *
+ * سایت چند بار تغییرِ دامنه داشته:
+ *   1. f2medx.top  (دامنهٔ قدیمی — فعلاً 403 میده و در دسترس نیست)
+ *   2. f2m.top     (کوتاه‌سازی — 301 به f2mc.top میده)
+ *   3. f2mc.top    (دامنهٔ فعلیِ فعال — HTTP 200)
+ *
  * منبع‌ها از F2M_BASES (با کاما) خوانده می‌شوند؛ F2M_BASE برای سازگاری
- * با تنظیمات قبلی حفظ شده است. دامنهٔ جایگزین بدون تنظیم صریح فعال نمی‌شود.
+ * با تنظیمات قبلی حفظ شده است. دامنهٔ پیش‌فرض همان دامنهٔ فعلی است تا بدون
+ * تنظیم دستیِ .env کار کند؛ چنانچه آیندهً سایت دوباره تغییر کند، کاربر بدون
+ * آپدیتِ کد می‌تواند آدرس جدید را در F2M_BASES/F2M_BASE وارد کند.
  */
+const DEFAULT_F2M_BASE = 'https://f2mc.top'
+
 const configuredBases = (process.env.F2M_BASES || process.env.F2M_BASE || DEFAULT_F2M_BASE)
   .split(',')
   .map((value) => value.trim().replace(/\/+$/, ''))

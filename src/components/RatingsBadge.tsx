@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Star } from 'lucide-react'
 import type { RatingsData } from '@/components/Ratings'
+import { ratingsCacheKey, readRatingsCache, writeRatingsCache } from '@/lib/ratings-cache'
 
 /**
  * نسخهٔ سبکِ Ratings برای کارت‌های گرید.
@@ -78,18 +79,11 @@ export default function RatingsBadge({
     if (!visible || fetchedRef.current) return
     fetchedRef.current = true
 
-    const cacheKey = `ratings:${imdbId || ''}|${title || ''}|${year || ''}|${type || ''}`
-    try {
-      const cached = localStorage.getItem(cacheKey)
-      if (cached) {
-        const parsed = JSON.parse(cached) as RatingsData
-        if (parsed && typeof parsed === 'object') {
-          setData(parsed)
-          return
-        }
-      }
-    } catch {
-      // کش خراب است
+    const cacheKey = ratingsCacheKey({ imdbId, title, year, type })
+    const cached = readRatingsCache(cacheKey)
+    if (cached) {
+      setData(cached)
+      return
     }
 
     const reqId = ++reqIdRef.current
@@ -110,11 +104,7 @@ export default function RatingsBadge({
         if (reqIdRef.current !== reqId) return
         if (result && result.source && result.source !== 'none') {
           setData(result)
-          try {
-            localStorage.setItem(cacheKey, JSON.stringify(result))
-          } catch {
-            /* localStorage پر شده */
-          }
+          writeRatingsCache(cacheKey, result)
         } else {
           setData(null)
         }
@@ -188,7 +178,9 @@ export default function RatingsBadge({
       title={
         data.source === 'omdb'
           ? `IMDb: ${imdbValue.toFixed(1)}/10${data.rottenTomatoes ? ` • RT: ${data.rottenTomatoes}%` : ''}${data.metacritic ? ` • Metacritic: ${data.metacritic}` : ''} — کلیک برای صفحهٔ IMDb`
-          : `نمرهٔ تقریبی IMDb از سایت فیلم — برای نمرهٔ دقیق، کلید OMDb را در تنظیمات وارد کنید`
+          : data.source === 'imdb'
+            ? `IMDb: ${imdbValue.toFixed(1)}/10 — نمرهٔ رسمی IMDb · کلیک برای صفحهٔ فیلم`
+            : `نمرهٔ تقریبی IMDb از سایت فیلم — برای نمرهٔ دقیق، کلید OMDb را در تنظیمات وارد کنید`
       }
       className={`inline-flex items-center gap-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-bold px-1.5 py-0.5 hover:bg-amber-500/30 transition-colors ${className}`}
     >

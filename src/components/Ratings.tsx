@@ -2,13 +2,14 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { Star, Loader2 } from 'lucide-react'
+import { ratingsCacheKey, readRatingsCache, writeRatingsCache } from '@/lib/ratings-cache'
 
 export interface RatingsData {
   imdb?: number
   rottenTomatoes?: number
   metacritic?: number
   imdbId?: string | null
-  source?: 'omdb' | 'fallback' | 'none'
+  source?: 'omdb' | 'imdb' | 'fallback' | 'none'
 }
 
 interface RatingsProps {
@@ -55,19 +56,12 @@ export default function Ratings({
   const reqIdRef = useRef(0)
 
   useEffect(() => {
-    // کش ساده در localStorage تا بین رفرش‌ها و مودال‌های مختلف حفظ شود
-    const cacheKey = `ratings:${imdbId || ''}|${title || ''}|${year || ''}|${type || ''}`
-    try {
-      const cached = localStorage.getItem(cacheKey)
-      if (cached) {
-        const parsed = JSON.parse(cached) as RatingsData
-        if (parsed && typeof parsed === 'object') {
-          setData(parsed)
-          return
-        }
-      }
-    } catch {
-      // کش خراب است → نادیده
+    // کش در localStorage (مشترک با RatingsBadge) تا بین رفرش‌ها و مودال‌ها حفظ شود
+    const cacheKey = ratingsCacheKey({ imdbId, title, year, type })
+    const cached = readRatingsCache(cacheKey)
+    if (cached) {
+      setData(cached)
+      return
     }
 
     const reqId = ++reqIdRef.current
@@ -88,11 +82,7 @@ export default function Ratings({
         if (reqIdRef.current !== reqId) return
         if (result && result.source && result.source !== 'none') {
           setData(result)
-          try {
-            localStorage.setItem(cacheKey, JSON.stringify(result))
-          } catch {
-            // پر شدن localStorage → بی‌خی
-          }
+          writeRatingsCache(cacheKey, result)
         } else {
           setData(null)
         }

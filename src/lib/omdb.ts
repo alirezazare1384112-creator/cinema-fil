@@ -20,7 +20,7 @@ export interface Ratings {
   /** شناسهٔ IMDb برای لینک مستقیم به صفحهٔ فیلم */
   imdbId?: string | null
   /** منبع نهایی (اگر از OMDb نیامده باشد، از f2mvote_average است) */
-  source?: 'omdb' | 'fallback' | 'none'
+  source?: 'omdb' | 'imdb' | 'fallback' | 'none'
 }
 
 interface OMDbResponse {

@@ -20,8 +20,12 @@ rem ========================================================================
 set "INSTALL_DIR=%LOCALAPPDATA%\CinephileVault"
 set "NODE_VERSION=v22.11.0"
 set "NODE_DIST=https://nodejs.org/dist/%NODE_VERSION%/node-%NODE_VERSION%-win-x64.zip"
+set "NODE_MIRROR=https://registry.npmmirror.com/-/binary/node/%NODE_VERSION%/node-%NODE_VERSION%-win-x64.zip"
 set "NODE_DIR=%LOCALAPPDATA%\CinephileNode"
 set "PROJECT_ZIP_URL=https://github.com/alirezazare1384112-creator/cinema-fil/archive/refs/heads/master.zip"
+set "PROJECT_MIRROR_1=https://gh-proxy.com/https://github.com/alirezazare1384112-creator/cinema-fil/archive/refs/heads/master.zip"
+set "PROJECT_MIRROR_2=https://ghproxy.com/https://github.com/alirezazare1384112-creator/cinema-fil/archive/refs/heads/master.zip"
+set "PROJECT_MIRROR_3=https://mirror.ghproxy.com/https://github.com/alirezazare1384112-creator/cinema-fil/archive/refs/heads/master.zip"
 set "LOG_FILE=%INSTALL_DIR%\install.log"
 
 echo.
@@ -29,9 +33,9 @@ echo  ============================================================
 echo                  نصب سینمافیل - Cinephile Vault
 echo  ============================================================
 echo   این ویزارد تمام مراحل نصب را خودکار انجام می‌دهد:
-echo     1. بررسی و نصب Node.js (بدون نیاز به دسترسی مدیر)
+echo     1. بررسی و نصب Node.js -بدون نیاز به دسترسی مدیر
 echo     2. دانلود پروژه از GitHub
-echo     3. نصب کتابخانه‌ها (1-3 دقیقه)
+echo     3. نصب کتابخانه‌ها -1-3 دقیقه
 echo     4. ساخت دیتابیس محلی
 echo     5. ساخت شورتکات دسکتاپ و Start Menu
 echo     6. اجرای برنامه
@@ -60,19 +64,64 @@ if exist "%PROJECT_DIR%\package.json" (
     goto node_check
 )
 
+rem ===== بررسیِ فایلِ project.zip از قبل موجود =====
+rem اگه کاربر فایل project.zip رو کنار installer گذاشته، از همون استفاده کن
+rem و از GitHub دانلود نکن — برای کاربرانی که GitHub فیلتره و فایل ZIP رو
+rem دستی از طریق Telegram یا مرورگر با VPN دریافت کردن.
+
+set "PRESET_ZIP="
+if exist "%~dp0project.zip" set "PRESET_ZIP=%~dp0project.zip"
+if exist "%INSTALL_DIR%\project.zip" set "PRESET_ZIP=%INSTALL_DIR%\project.zip"
+
+if not defined PRESET_ZIP goto try_github_download
+
+echo  [چک] فایل project.zip از قبل موجود: %PRESET_ZIP%
+for %%F in ("%PRESET_ZIP%") do set "PRESET_SIZE=%%~zF"
+echo     حجم: %PRESET_SIZE% bytes
+
+if %PRESET_SIZE% LSS 100000 goto try_github_download
+
+echo     فایل معتبر است - از دانلود از GitHub صرف‌نظر می‌شه.
+copy /Y "%PRESET_ZIP%" "%INSTALL_DIR%\project.zip" >nul 2>nul
+goto project_extract
+
+:try_github_download
 echo  [1/6] در حال دانلود پروژه از GitHub...
 echo     آدرس: %PROJECT_ZIP_URL%
 echo [%date% %time%] download start >> "%LOG_FILE%"
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$ProgressPreference = 'SilentlyContinue';" ^
-    "try {" ^
-    "  Invoke-WebRequest -Uri '%PROJECT_ZIP_URL%' -OutFile '%INSTALL_DIR%\project.zip' -UseBasicParsing;" ^
-    "  exit 0;" ^
-    "} catch {" ^
-    "  exit 1;" ^
-    "}"
+rem --- تلاش با چندین منبع (GitHub مستقیم + mirrorهای قابل دسترس از ایران) ---
+
+rem روش ۱: curl از GitHub مستقیم
+where curl >nul 2>nul
+if not errorlevel 1 (
+    echo  [چک] تلاش ۱/۴: curl + GitHub مستقیم...
+    curl -L --fail --connect-timeout 15 --max-time 120 -o "%INSTALL_DIR%\project.zip" "%PROJECT_ZIP_URL%" 2>nul
+    if not errorlevel 1 goto project_extract
+    echo  [چک] GitHub مستقیم ناموفق - احتمالاً فیلتر یا DNS.
+
+    echo  [چک] تلاش ۲/۴: curl + ghproxy.com mirror...
+    curl -L --fail --connect-timeout 15 --max-time 120 -o "%INSTALL_DIR%\project.zip" "%PROJECT_MIRROR_1%" 2>nul
+    if not errorlevel 1 goto project_extract
+
+    echo  [چک] تلاش ۳/۴: curl + mirror.ghproxy.com...
+    curl -L --fail --connect-timeout 15 --max-time 120 -o "%INSTALL_DIR%\project.zip" "%PROJECT_MIRROR_2%" 2>nul
+    if not errorlevel 1 goto project_extract
+
+    echo  [چک] تلاش ۴/۴: curl + gh-proxy.com...
+    curl -L --fail --connect-timeout 15 --max-time 120 -o "%INSTALL_DIR%\project.zip" "%PROJECT_MIRROR_3%" 2>nul
+    if not errorlevel 1 goto project_extract
+)
+
+rem روش ۲: PowerShell با TLS 1.2 از GitHub مستقیم آخرین تلاش
+echo  [چک] همهٔ mirrorها ناموفق - تلاش نهایی با PowerShell + TLS 1.2...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -Uri '%PROJECT_ZIP_URL%' -OutFile '%INSTALL_DIR%\project.zip' -UseBasicParsing"
 if errorlevel 1 goto download_failed
+
+:project_extract
+rem بررسی اینکه فایل واقعاً دانلود شده - حداقل 100KB
+if not exist "%INSTALL_DIR%\project.zip" goto download_failed
+for %%F in ("%INSTALL_DIR%\project.zip") do if %%~zF LSS 100000 goto download_failed
 
 echo [%date% %time%] download OK >> "%LOG_FILE%"
 
@@ -118,27 +167,58 @@ if exist "%NODE_DIR%\node.exe" (
 
 rem گرنه Node portable رو دانلود کن
 echo  [2/6] Node.js پیدا نشد - در حال دانلودِ نسخهٔ portable...
-echo     (بدون نیاز به دسترسیِ مدیر - نصبِ بی‌صدا)
-echo     نسخه: %NODE_VERSION% (~30MB)
+echo     بدون نیاز به دسترسیِ مدیر - نصبِ بی‌صدا
+echo     نسخه: %NODE_VERSION% -~30MB
 echo [%date% %time%] node download start >> "%LOG_FILE%"
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$ProgressPreference = 'SilentlyContinue';" ^
-    "Invoke-WebRequest -Uri '%NODE_DIST%' -OutFile '%INSTALL_DIR%\node.zip' -UseBasicParsing;"
+rem روش ۱: curl از nodejs.org مستقیم
+where curl >nul 2>nul
+if not errorlevel 1 (
+    echo  [چک] تلاش ۱/۳: curl + nodejs.org...
+    curl -L --fail --connect-timeout 15 --max-time 120 -o "%INSTALL_DIR%\node.zip" "%NODE_DIST%" 2>nul
+    if not errorlevel 1 goto node_extract
+
+    echo  [چک] تلاش ۲/۳: curl + npmmirror.com mirror چین...
+    curl -L --fail --connect-timeout 15 --max-time 120 -o "%INSTALL_DIR%\node.zip" "%NODE_MIRROR%" 2>nul
+    if not errorlevel 1 goto node_extract
+)
+
+rem روش ۲: PowerShell با TLS 1.2 از nodejs.org
+echo  [چک] تلاش ۳/۳: PowerShell + TLS 1.2 + nodejs.org...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -Uri '%NODE_DIST%' -OutFile '%INSTALL_DIR%\node.zip' -UseBasicParsing"
 if errorlevel 1 goto node_download_failed
 
+:node_extract
+rem بررسی اینکه فایل واقعاً دانلود شده (حداقل 1MB)
+if not exist "%INSTALL_DIR%\node.zip" goto node_download_failed
+for %%F in ("%INSTALL_DIR%\node.zip") do if %%~zF LSS 1000000 goto node_download_failed
+
 echo  [2/6] استخراج Node.js...
-powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-    "$ProgressPreference = 'SilentlyContinue';" ^
-    "Expand-Archive -Path '%INSTALL_DIR%\node.zip' -DestinationPath '%NODE_DIR%' -Force;"
+
+rem مطمئن شو پوشهٔ مقصد وجود داره
+if not exist "%NODE_DIR%" mkdir "%NODE_DIR%"
+
+rem روش ۱: tar (ویندوز 10 1803+ — قابل‌اعتمادترین برای استخراج zip)
+where tar >nul 2>nul
+if not errorlevel 1 (
+    echo  [چک] در حال استخراج با tar...
+    tar -xf "%INSTALL_DIR%\node.zip" -C "%NODE_DIR%" --strip-components=0 2>nul
+    if exist "%NODE_DIR%\node.exe" goto node_extract_done
+)
+
+rem روش ۲: PowerShell Expand-Archive (fallback)
+echo  [چک] tar ناموفق - تلاش با PowerShell Expand-Archive...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -Path '%INSTALL_DIR%\node.zip' -DestinationPath '%NODE_DIR%' -Force"
 if errorlevel 1 goto node_extract_failed
 
+:node_extract_done
 del "%INSTALL_DIR%\node.zip"
 
 set "NODE_BIN=%NODE_DIR%\node.exe"
 set "NPM_BIN=%NODE_DIR%\npm.cmd"
 
-rem بررسی نسخه
+rem بررسی نسخه — اگه node.exe پیدا نشد، استخراج واقعاً ناموفق بوده
+if not exist "%NODE_BIN%" goto node_extract_failed
 "%NODE_BIN%" -v >nul 2>nul
 if errorlevel 1 goto node_extract_failed
 
@@ -152,7 +232,7 @@ echo.
 rem ===== مرحله ۳: نصب کتابخانه‌ها =====
 echo  [3/6] در حال نصب کتابخانه‌ها...
 echo     اولین نصب ۱ تا ۳ دقیقه طول می‌کشد؛ این پنجره را نببندید.
-echo     (اگر اینترنت کند است، ممکن است بیشتر طول بکشد)
+echo     -اگر اینترنت کند است، ممکن است بیشتر طول بکشد
 echo [%date% %time%] npm install start >> "%LOG_FILE%"
 
 pushd "%PROJECT_DIR%"
@@ -171,7 +251,7 @@ set PRISMA_ENGINES_MIRROR=https://registry.npmmirror.com/-/binary/prisma
 if exist node_modules rmdir /s /q node_modules
 call "%NPM_BIN%" install --no-audit --no-fund --loglevel=error --registry=https://registry.npmmirror.com 2>&1 | findstr /V "npm warn" | findstr /V "deprecated"
 if errorlevel 1 goto install_failed
-echo [%date% %time%] npm install (mirror) OK >> "%LOG_FILE%"
+echo [%date% %time%] npm install mirror OK >> "%LOG_FILE%"
 
 :install_done
 if not exist "node_modules\next" goto install_incomplete
@@ -250,12 +330,17 @@ echo [%date% %time%] project download failed >> "%LOG_FILE%"
 echo  ============================================================
 echo   [خطا] دانلود پروژه از گیتهاب ناموفق بود.
 echo.
-echo   راه‌حل‌ها:
-echo     1. اینترنت/VPN را روشن کن و دوباره این فایل را اجرا کن.
-echo     2. اگه از داخل ایران هستی و فیلتره، یه VPN روشن کن.
-echo     3. اگه باز هم نشد، کل ZIP پروژه را از این آدرس دانلود کن:
+echo   احتمالاً گیتهاب از سیستم شما فیلتره یا DNS مشکل داره.
+echo.
+echo   راه‌حل‌ها به ترتیبِ اولویت:
+echo     1. یه VPN روشن کن و دوباره این فایل را اجرا کن.
+echo     2. اگه VPN نداری، DNS ویندوز رو تغییر بده:
+echo        Settings → Network → Adapter Properties → IPv4 →
+echo        DNS را بذار: 8.8.8.8 و 1.1.1.1
+echo     3. یا فایل ZIP رو با مرورگر با VPN روشن از این آدرس دانلود کن:
 echo        %PROJECT_ZIP_URL%
-echo        و داخل %INSTALL_DIR%\app استخراج کن.
+echo        بعد فایل رو بذار تو: %INSTALL_DIR%\project.zip
+echo        و دوباره این installer رو اجرا کن.
 echo  ============================================================
 echo.
 pause
@@ -276,7 +361,7 @@ echo.
 echo   راه‌حل:
 echo     1. اینترنت/VPN را روشن کن.
 echo     2. یا خودت Node.js را از https://nodejs.org نصب کن
-echo        (نسخه 22 یا بالاتر) و دوباره این فایل را اجرا کن.
+echo        -نسخه 22 یا بالاتر و دوباره این فایل را اجرا کن.
 echo  ============================================================
 echo.
 pause
